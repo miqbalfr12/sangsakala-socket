@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
@@ -16,7 +16,7 @@ const io = new Server(server, {
 });
 
 // Menyimpan state lock secara detail: { "row_5": { panitiaName: "Budi", socketId: "ABC" } }
-const activeLocks = {}; 
+const activeLocks = {};
 
 // Global State Turnamen (diatur oleh Komandan Lapangan)
 let globalState = {
@@ -37,22 +37,18 @@ io.on('connection', (socket) => {
   console.log(`[+] CONNECTED   | Client: ${socket.id} | IP: ${clientIp}`);
 
   socket.emit('sync_locks', getSimpleLocks());
-  
-  // Kirim Global State segera setelah ada perangkat (Runner/dll) yang terkoneksi
   socket.emit('sync_global_state', globalState);
 
-  // Event dari Controller untuk mengubah status lapangan
   socket.on('set_global_state', (data) => {
     if (data.rambahan) {
       globalState.rambahan = data.rambahan;
-      console.log(`[🌍] GLOBAL STATE| 🚀 Komandan mengubah status lapangan menjadi: ${globalState.rambahan}`);
+      console.log(`[🎯] GLOBAL STATE| Komandan mengubah status lapangan menjadi: ${globalState.rambahan}`);
       io.emit('global_state_changed', globalState);
     }
   });
 
   socket.on('lock_item', (data) => {
     const { queueId, panitiaName } = data;
-    // Simpan siapa yang nge-lock DAN apa ID koneksinya (socket.id)
     activeLocks[queueId] = { panitiaName, socketId: socket.id };
     console.log(`[🔒] LOCKED      | Antrean [ID: ${queueId}] sedang dikerjakan oleh "${panitiaName}"`);
     io.emit('item_locked', { queueId, panitiaName });
@@ -62,13 +58,13 @@ io.on('connection', (socket) => {
     const { queueId, panitiaName } = data;
     if (activeLocks[queueId]) {
       delete activeLocks[queueId];
-      console.log(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas/dibatalkan oleh "${panitiaName || 'Sistem'}"`);
+      console.log(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas oleh "${panitiaName || 'Sistem'}"`);
       io.emit('item_unlocked', { queueId });
     }
   });
 
   socket.on('new_queue_item', (item) => {
-    console.log(`[📥] NEW DATA    | Runner mengirim data/foto baru ke antrean! Mem-broadcast ke semua panitia...`);
+    console.log(`[📦] NEW DATA    | Runner mengirim data/foto baru ke antrean!`);
     io.emit('queue_added', item);
   });
 
@@ -78,56 +74,17 @@ io.on('connection', (socket) => {
     console.log(`[✅] COMPLETED   | Antrean [ID: ${queueId}] beres diinput oleh "${panitiaName || 'Sistem'}"`);
     io.emit('item_completed', data);
 
-    // CLEAR CACHE & PRE-WARM SEBELUM BROADCAST KE PENONTON
-    console.log(`[🧹] CACHE CLEAR | Menandai cache untuk refresh karena ada skor baru masuk dari Data Entry!`);
-    
-    // Simpan daftar URL yang perlu di-refresh SEBELUM cache dihapus
-    const urlsToRefresh = Object.keys(memoryCache);
-    
-    // Beri jeda 3 detik (agar Google Sheet sempat update rumus)
-    setTimeout(async () => {
-      // 1. Hapus cache yang sudah basi
-      memoryCache = {};
-      console.log(`[🗑️] CACHE EMPTY | Cache dikosongkan, mulai pre-warm...`);
-
-      // 2. Pre-warm: fetch ulang semua URL yang diketahui dari Google sekarang
-      //    Ini memastikan cache sudah terisi SEBELUM penonton dapat sinyal refresh
-      const warmPromises = urlsToRefresh.map(async (url) => {
-        try {
-          const response = await fetch(url);
-          if (response.ok) {
-            const freshData = await response.json();
-            // Hanya simpan jika data valid (ada isinya)
-            if (freshData && freshData.values && freshData.values.length > 0) {
-              memoryCache[url] = { data: freshData, timestamp: Date.now() };
-              console.log(`[🔥] PRE-WARM    | Cache berhasil dipanaskan untuk: ${url.substring(0, 60)}...`);
-            } else {
-              console.log(`[⚠️] WARM SKIP   | Data dari Google kosong/parsial, cache tidak diisi.`);
-            }
-          } else {
-            console.log(`[⚠️] WARM FAIL   | Google mengembalikan status ${response.status}, cache tidak diisi.`);
-          }
-        } catch (err) {
-          console.log(`[❌] WARM ERROR  | Gagal pre-warm URL: ${err.message}`);
-        }
-      });
-
-      // 3. Tunggu semua URL selesai di-warm
-      await Promise.all(warmPromises);
-      
-      // 4. BARU SEKARANG broadcast ke penonton — cache sudah pasti terisi data valid!
-      io.emit('livescore_updated');
-      console.log(`[📢] BROADCAST   | Cache sudah hangat & valid. Memerintahkan semua Live Score untuk refresh!`);
-    }, 3000);
+    // Jadwalkan refresh cache (debounced — reset timer jika ada submit lain dalam 3 detik)
+    console.log(`[⏳] SCHEDULED   | Refresh cache dijadwalkan (debounced 3 detik)...`);
+    scheduleRefresh();
   });
 
-  // AUTO-UNLOCK
   socket.on('disconnect', (reason) => {
     console.log(`[-] DISCONNECTED| Client: ${socket.id} terputus. Alasan: ${reason}`);
     for (const [queueId, lock] of Object.entries(activeLocks)) {
       if (lock.socketId === socket.id) {
         delete activeLocks[queueId];
-        console.log(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${queueId}] dilepas otomatis karena client (Browser) ditutup!`);
+        console.log(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${queueId}] dilepas otomatis karena browser ditutup!`);
         io.emit('item_unlocked', { queueId });
       }
     }
@@ -140,64 +97,40 @@ io.on('connection', (socket) => {
 let memoryCache = {}; // Format: { "url": { data: {}, timestamp: 12345 } }
 const CACHE_TTL = 600000; // 10 menit (otomatis di-reset kalau ada input skor)
 
-app.get('/proxy', async (req, res) => {
-  const targetUrl = req.query.url;
-  
-  if (!targetUrl) {
-    return res.status(400).json({ error: "Missing url parameter" });
+// ==========================================
+// DEBOUNCED CACHE REFRESH
+// Menjamin hanya 1 siklus pre-warm yang jalan,
+// meskipun 5 operator submit serentak dalam 3 detik.
+// Timer di-reset setiap kali ada submit baru.
+// ==========================================
+let refreshDebounceTimer = null;
+
+function scheduleRefresh() {
+  // Batalkan timer yang sedang berjalan jika ada submit baru
+  if (refreshDebounceTimer) {
+    clearTimeout(refreshDebounceTimer);
+    console.log(`[🔄] DEBOUNCE    | Submit baru masuk! Timer refresh di-reset, tunggu 3 detik lagi...`);
   }
 
-  const now = Date.now();
-  
-  // 1. Cek apakah ada di cache dan masih valid (belum expired)
-  if (memoryCache[targetUrl] && (now - memoryCache[targetUrl].timestamp < CACHE_TTL)) {
-    console.log(`[⚡] CACHE HIT   | Menyajikan data dari RAM untuk: ${targetUrl.substring(0, 50)}...`);
-    return res.json(memoryCache[targetUrl].data);
-  }
+  refreshDebounceTimer = setTimeout(async () => {
+    refreshDebounceTimer = null;
 
-  // 2. Fetch ke Google Sheets
-  try {
-    console.log(`[🌐] FETCH GOOGLE| Mengambil data segar dari Google Sheets...`);
-    const response = await fetch(targetUrl);
-    
-    if (!response.ok) {
-      throw new Error(`Google API Error: ${response.status} ${response.statusText}`);
-    }
-    
-    const data = await response.json();
-    
-    // 3. Simpan ke Cache
-    memoryCache[targetUrl] = {
-      data: data,
-      timestamp: now
-    };
-    
-    res.json(data);
-  } catch (error) {
-    console.error(`[❌] PROXY ERROR | Gagal mem-fetch data:`, error.message);
-    // Kalau error tapi kita punya data usang di cache, berikan data usang daripada error
-    if (memoryCache[targetUrl]) {
-      console.log(`[⚠️] FALLBACK    | Menggunakan data cache lama karena error fetch.`);
-      return res.json(memoryCache[targetUrl].data);
-    }
-    res.status(500).json({ error: error.message });
-  }
-});
+    // Snapshot URL yang ada di cache SEKARANG (sebelum dihapus)
+    const urlsToRefresh = Object.keys(memoryCache);
+    console.log(`[🗑️] CACHE CLEAR | Menghapus cache lama (${urlsToRefresh.length} URL)...`);
 
-// Endpoint untuk clear cache paksa (Dipanggil setelah Data-Entry submit / tombol di Controller)
-app.post('/clear-cache', (req, res) => {
-  console.log(`[🧹] CACHE CLEAR | Cache paksa dikosongkan!`);
-  
-  // Simpan daftar URL yang perlu di-refresh
-  const urlsToRefresh = Object.keys(memoryCache);
-
-  // Beri jeda 3 detik agar Google Sheet merender rumus
-  setTimeout(async () => {
-    // 1. Kosongkan cache lama
+    // Hapus cache lama
     memoryCache = {};
-    console.log(`[🗑️] CACHE EMPTY | Cache dikosongkan, mulai pre-warm...`);
 
-    // 2. Pre-warm: ambil data segar dari Google untuk semua URL yang dikenal
+    if (urlsToRefresh.length === 0) {
+      // Tidak ada URL yang perlu di-warm, langsung broadcast
+      console.log(`[📢] BROADCAST   | Tidak ada URL di cache, broadcast langsung.`);
+      io.emit('livescore_updated');
+      return;
+    }
+
+    // Pre-warm: fetch data segar dari Google untuk semua URL secara paralel
+    console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL dari Google Sheets...`);
     const warmPromises = urlsToRefresh.map(async (url) => {
       try {
         const response = await fetch(url);
@@ -205,28 +138,85 @@ app.post('/clear-cache', (req, res) => {
           const freshData = await response.json();
           if (freshData && freshData.values && freshData.values.length > 0) {
             memoryCache[url] = { data: freshData, timestamp: Date.now() };
-            console.log(`[🔥] PRE-WARM    | Cache berhasil dipanaskan untuk: ${url.substring(0, 60)}...`);
+            console.log(`[✅] PRE-WARM OK | Cache dipanaskan: ${url.substring(0, 60)}...`);
+          } else {
+            console.log(`[⚠️] WARM SKIP   | Data Google kosong/parsial, tidak disimpan ke cache.`);
           }
+        } else {
+          console.log(`[⚠️] WARM FAIL   | Google mengembalikan status ${response.status}.`);
         }
       } catch (err) {
-        console.log(`[❌] WARM ERROR  | Gagal pre-warm URL: ${err.message}`);
+        console.log(`[❌] WARM ERROR  | Gagal pre-warm: ${err.message}`);
       }
     });
 
+    // Tunggu semua URL selesai di-pre-warm
     await Promise.all(warmPromises);
 
-    // 3. Baru broadcast ke penonton
+    // BARU broadcast ke penonton setelah cache terisi data yang valid
     io.emit('livescore_updated');
     console.log(`[📢] BROADCAST   | Cache hangat & valid. Semua Live Score diperintahkan refresh!`);
-  }, 3000);
+  }, 3000); // 3 detik — cukup untuk Google Sheet update rumus
+}
 
-  res.json({ success: true, message: "Cache refresh triggered with pre-warm" });
+// ==========================================
+// PROXY ENDPOINT
+// ==========================================
+app.get('/proxy', async (req, res) => {
+  const targetUrl = req.query.url;
+
+  if (!targetUrl) {
+    return res.status(400).json({ error: "Missing url parameter" });
+  }
+
+  const now = Date.now();
+
+  // 1. Cek cache — sajikan dari RAM jika masih valid
+  if (memoryCache[targetUrl] && (now - memoryCache[targetUrl].timestamp < CACHE_TTL)) {
+    console.log(`[💾] CACHE HIT   | Menyajikan dari RAM: ${targetUrl.substring(0, 50)}...`);
+    return res.json(memoryCache[targetUrl].data);
+  }
+
+  // 2. Cache miss — fetch ke Google Sheets
+  try {
+    console.log(`[📡] FETCH GOOGLE| Mengambil data segar dari Google Sheets...`);
+    const response = await fetch(targetUrl);
+
+    if (!response.ok) {
+      throw new Error(`Google API Error: ${response.status} ${response.statusText}`);
+    }
+
+    const data = await response.json();
+
+    // 3. Simpan ke cache
+    memoryCache[targetUrl] = { data, timestamp: now };
+    console.log(`[💾] CACHE STORE | Disimpan ke cache: ${targetUrl.substring(0, 50)}...`);
+
+    res.json(data);
+  } catch (error) {
+    console.error(`[❌] PROXY ERROR | Gagal fetch data:`, error.message);
+    // Fallback: gunakan data cache lama jika ada
+    if (memoryCache[targetUrl]) {
+      console.log(`[♻️] FALLBACK    | Menggunakan cache lama karena error fetch.`);
+      return res.json(memoryCache[targetUrl].data);
+    }
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ==========================================
+// MANUAL CLEAR CACHE (Dari tombol Controller)
+// ==========================================
+app.post('/clear-cache', (req, res) => {
+  console.log(`[🛠️] MANUAL CLR  | Tombol Force Refresh ditekan dari Controller!`);
+  scheduleRefresh(); // Pakai debounce yang sama agar tidak bentrok
+  res.json({ success: true, message: "Cache refresh scheduled (debounced)" });
 });
 
 const PORT = 3002;
 server.listen(PORT, () => {
   console.log(`=======================================================`);
-  console.log(`🚀 SANGSAKALA SOCKET SERVER READY ON PORT ${PORT} `);
+  console.log(`🚀 SANGSAKALA SOCKET SERVER READY ON PORT ${PORT}`);
   console.log(`📡 Memantau semua aktivitas real-time...`);
   console.log(`=======================================================`);
 });
