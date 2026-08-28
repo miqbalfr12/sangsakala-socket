@@ -78,14 +78,46 @@ io.on('connection', (socket) => {
     console.log(`[✅] COMPLETED   | Antrean [ID: ${queueId}] beres diinput oleh "${panitiaName || 'Sistem'}"`);
     io.emit('item_completed', data);
 
-    // CLEAR CACHE PROXY & BROADCAST UPDATE KE LIVE SCORE
-    console.log(`[🧹] CACHE CLEAR | Cache dibersihkan karena ada skor baru masuk dari Data Entry!`);
-    memoryCache = {};
+    // CLEAR CACHE & PRE-WARM SEBELUM BROADCAST KE PENONTON
+    console.log(`[🧹] CACHE CLEAR | Menandai cache untuk refresh karena ada skor baru masuk dari Data Entry!`);
     
-    // Beri jeda 3 detik (agar Google Sheet sempat update rumus) lalu minta Klien refresh
-    setTimeout(() => {
+    // Simpan daftar URL yang perlu di-refresh SEBELUM cache dihapus
+    const urlsToRefresh = Object.keys(memoryCache);
+    
+    // Beri jeda 3 detik (agar Google Sheet sempat update rumus)
+    setTimeout(async () => {
+      // 1. Hapus cache yang sudah basi
+      memoryCache = {};
+      console.log(`[🗑️] CACHE EMPTY | Cache dikosongkan, mulai pre-warm...`);
+
+      // 2. Pre-warm: fetch ulang semua URL yang diketahui dari Google sekarang
+      //    Ini memastikan cache sudah terisi SEBELUM penonton dapat sinyal refresh
+      const warmPromises = urlsToRefresh.map(async (url) => {
+        try {
+          const response = await fetch(url);
+          if (response.ok) {
+            const freshData = await response.json();
+            // Hanya simpan jika data valid (ada isinya)
+            if (freshData && freshData.values && freshData.values.length > 0) {
+              memoryCache[url] = { data: freshData, timestamp: Date.now() };
+              console.log(`[🔥] PRE-WARM    | Cache berhasil dipanaskan untuk: ${url.substring(0, 60)}...`);
+            } else {
+              console.log(`[⚠️] WARM SKIP   | Data dari Google kosong/parsial, cache tidak diisi.`);
+            }
+          } else {
+            console.log(`[⚠️] WARM FAIL   | Google mengembalikan status ${response.status}, cache tidak diisi.`);
+          }
+        } catch (err) {
+          console.log(`[❌] WARM ERROR  | Gagal pre-warm URL: ${err.message}`);
+        }
+      });
+
+      // 3. Tunggu semua URL selesai di-warm
+      await Promise.all(warmPromises);
+      
+      // 4. BARU SEKARANG broadcast ke penonton — cache sudah pasti terisi data valid!
       io.emit('livescore_updated');
-      console.log(`[📢] BROADCAST   | Memerintahkan semua Live Score untuk auto-refresh!`);
+      console.log(`[📢] BROADCAST   | Cache sudah hangat & valid. Memerintahkan semua Live Score untuk refresh!`);
     }, 3000);
   });
 
@@ -152,18 +184,43 @@ app.get('/proxy', async (req, res) => {
   }
 });
 
-// Endpoint untuk clear cache paksa (Dipanggil setelah Data-Entry submit)
+// Endpoint untuk clear cache paksa (Dipanggil setelah Data-Entry submit / tombol di Controller)
 app.post('/clear-cache', (req, res) => {
-  console.log(`[🧹] CACHE CLEAR | Cache dibersihkan karena ada skor baru masuk!`);
-  memoryCache = {};
+  console.log(`[🧹] CACHE CLEAR | Cache paksa dikosongkan!`);
   
-  // Beri jeda 3 detik agar Google Sheet merender rumus, lalu teriak ke klien
-  setTimeout(() => {
+  // Simpan daftar URL yang perlu di-refresh
+  const urlsToRefresh = Object.keys(memoryCache);
+
+  // Beri jeda 3 detik agar Google Sheet merender rumus
+  setTimeout(async () => {
+    // 1. Kosongkan cache lama
+    memoryCache = {};
+    console.log(`[🗑️] CACHE EMPTY | Cache dikosongkan, mulai pre-warm...`);
+
+    // 2. Pre-warm: ambil data segar dari Google untuk semua URL yang dikenal
+    const warmPromises = urlsToRefresh.map(async (url) => {
+      try {
+        const response = await fetch(url);
+        if (response.ok) {
+          const freshData = await response.json();
+          if (freshData && freshData.values && freshData.values.length > 0) {
+            memoryCache[url] = { data: freshData, timestamp: Date.now() };
+            console.log(`[🔥] PRE-WARM    | Cache berhasil dipanaskan untuk: ${url.substring(0, 60)}...`);
+          }
+        }
+      } catch (err) {
+        console.log(`[❌] WARM ERROR  | Gagal pre-warm URL: ${err.message}`);
+      }
+    });
+
+    await Promise.all(warmPromises);
+
+    // 3. Baru broadcast ke penonton
     io.emit('livescore_updated');
-    console.log(`[📢] BROADCAST   | Memerintahkan semua Live Score untuk refresh!`);
+    console.log(`[📢] BROADCAST   | Cache hangat & valid. Semua Live Score diperintahkan refresh!`);
   }, 3000);
-  
-  res.json({ success: true, message: "Cache cleared and broadcast triggered" });
+
+  res.json({ success: true, message: "Cache refresh triggered with pre-warm" });
 });
 
 const PORT = 3002;
