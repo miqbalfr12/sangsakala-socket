@@ -106,7 +106,7 @@ io.on('connection', (socket) => {
 // PROXY CACHING (Tameng Google Sheets)
 // ==========================================
 let memoryCache = {}; // Format: { "url": { data: {}, timestamp: 12345 } }
-const CACHE_TTL = 10000; // 10 detik
+const CACHE_TTL = 600000; // 10 menit (otomatis di-reset kalau ada input skor)
 
 app.get('/proxy', async (req, res) => {
   const targetUrl = req.query.url;
