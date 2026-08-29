@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
@@ -20,7 +20,10 @@ const activeLocks = {};
 
 // Global State Turnamen (diatur oleh Komandan Lapangan)
 let globalState = {
-  rambahan: "Rambahan 1"
+  rambahan: "Rambahan 1",
+  tanding: false,
+  upp: false,
+  sertifikat: false
 };
 
 // Helper untuk mengirim format simple ke client: { "row_5": "Budi" }
@@ -40,11 +43,19 @@ io.on('connection', (socket) => {
   socket.emit('sync_global_state', globalState);
 
   socket.on('set_global_state', (data) => {
-    if (data.rambahan) {
-      globalState.rambahan = data.rambahan;
-      console.log(`[🎯] GLOBAL STATE| Komandan mengubah status lapangan menjadi: ${globalState.rambahan}`);
-      io.emit('global_state_changed', globalState);
-    }
+    // Update field apapun yang dikirim (rambahan, tanding, upp, sertifikat)
+    if (typeof data.rambahan !== 'undefined') globalState.rambahan = data.rambahan;
+    if (typeof data.tanding !== 'undefined') globalState.tanding = data.tanding;
+    if (typeof data.upp !== 'undefined') globalState.upp = data.upp;
+    if (typeof data.sertifikat !== 'undefined') globalState.sertifikat = data.sertifikat;
+    console.log(`[🎯] GLOBAL STATE| Diperbarui:`, JSON.stringify(globalState));
+    io.emit('global_state_changed', globalState);
+  });
+
+  socket.on('send_push_notification', (data) => {
+    const { title, body } = data;
+    console.log(`[📣] NOTIF SENT  | Panitia mengirim notifikasi: "${title}" — "${body}"`);
+    io.emit('push_notification', { title, body });
   });
 
   socket.on('lock_item', (data) => {
