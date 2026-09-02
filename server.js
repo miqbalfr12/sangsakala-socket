@@ -140,11 +140,26 @@ function scheduleRefresh() {
       return;
     }
 
-    // Pre-warm: fetch data segar dari Google untuk semua URL secara paralel
-    console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL dari Google Sheets...`);
-    const warmPromises = urlsToRefresh.map(async (url) => {
+    // Pre-warm: fetch data segar dari Google untuk semua URL secara SEKUENSIAL (bukan paralel)
+    // untuk menghindari HTTP 429 Too Many Requests dari Google
+    console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL dari Google Sheets (Sekuensial)...`);
+    
+    for (const url of urlsToRefresh) {
       try {
-        const response = await fetch(url);
+        let response;
+        // Retry logic khusus untuk pre-warm
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          response = await fetch(url);
+          if (response.ok) break;
+          
+          if (response.status === 429 && attempt < 3) {
+            console.log(`[⚠️] WARM 429    | Terlalu banyak request. Tunggu ${attempt * 1.5}s sebelum coba lagi...`);
+            await new Promise(res => setTimeout(res, attempt * 1500));
+          } else {
+            break;
+          }
+        }
+
         if (response.ok) {
           const freshData = await response.json();
           if (freshData && freshData.values && freshData.values.length > 0) {
@@ -159,10 +174,10 @@ function scheduleRefresh() {
       } catch (err) {
         console.log(`[❌] WARM ERROR  | Gagal pre-warm: ${err.message}`);
       }
-    });
-
-    // Tunggu semua URL selesai di-pre-warm
-    await Promise.all(warmPromises);
+      
+      // Jeda aman 500ms antar sheet supaya Google tidak marah
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
 
     // BARU broadcast ke penonton setelah cache terisi data yang valid
     io.emit('livescore_updated');
@@ -191,7 +206,23 @@ app.get('/proxy', async (req, res) => {
   // 2. Cache miss — fetch ke Google Sheets
   try {
     console.log(`[📡] FETCH GOOGLE| Mengambil data segar dari Google Sheets...`);
-    const response = await fetch(targetUrl);
+    
+    let response;
+    let attempt = 1;
+    const maxRetries = 3;
+
+    while (attempt <= maxRetries) {
+      response = await fetch(targetUrl);
+      if (response.ok) break;
+
+      if (response.status === 429 && attempt < maxRetries) {
+        console.warn(`[⚠️] PROXY 429   | Rate limit Google. Percobaan ${attempt}/${maxRetries}. Tunggu ${attempt} detik...`);
+        await new Promise(res => setTimeout(res, attempt * 1000));
+        attempt++;
+      } else {
+        break; // Error lain (400, 404, 500) langsung keluar dari loop
+      }
+    }
 
     if (!response.ok) {
       throw new Error(`Google API Error: ${response.status} ${response.statusText}`);
