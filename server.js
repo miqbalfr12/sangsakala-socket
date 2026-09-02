@@ -290,8 +290,9 @@ app.get('/proxy', async (req, res) => {
 // MANUAL CLEAR CACHE (Dari tombol Controller)
 // ==========================================
 app.post('/clear-cache', (req, res) => {
+  const kategori = req.body ? req.body.kategori : null;
   console.log(`[🛠️] MANUAL CLR  | Tombol Force Refresh ditekan dari Controller!`);
-  scheduleRefresh(); // Pakai debounce yang sama agar tidak bentrok
+  scheduleRefresh(kategori); // Pakai debounce yang sama agar tidak bentrok
   res.json({ success: true, message: "Cache refresh scheduled (debounced)" });
 });
 
