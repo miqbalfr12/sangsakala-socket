@@ -126,12 +126,8 @@ function scheduleRefresh() {
   refreshDebounceTimer = setTimeout(async () => {
     refreshDebounceTimer = null;
 
-    // Snapshot URL yang ada di cache SEKARANG (sebelum dihapus)
+    // Ambil daftar URL yang sedang aktif di cache
     const urlsToRefresh = Object.keys(memoryCache);
-    console.log(`[🗑️] CACHE CLEAR | Menghapus cache lama (${urlsToRefresh.length} URL)...`);
-
-    // Hapus cache lama
-    memoryCache = {};
 
     if (urlsToRefresh.length === 0) {
       // Tidak ada URL yang perlu di-warm, langsung broadcast
