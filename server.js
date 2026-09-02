@@ -255,6 +255,65 @@ app.post('/clear-cache', (req, res) => {
   res.json({ success: true, message: "Cache refresh scheduled (debounced)" });
 });
 
+// ==========================================
+// DEAD LETTER QUEUE (DLQ)
+// ==========================================
+const fs = require('fs');
+const path = require('path');
+const dlqFile = path.join(__dirname, 'dlq.json');
+
+const getDLQ = () => {
+  try {
+    if (!fs.existsSync(dlqFile)) return [];
+    const data = fs.readFileSync(dlqFile, 'utf8');
+    return JSON.parse(data) || [];
+  } catch (err) {
+    console.error('[DLQ] Error reading DLQ:', err);
+    return [];
+  }
+};
+
+const saveDLQ = (queue) => {
+  try {
+    fs.writeFileSync(dlqFile, JSON.stringify(queue, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[DLQ] Error saving DLQ:', err);
+  }
+};
+
+app.get('/dlq', (req, res) => {
+  res.json({ success: true, data: getDLQ() });
+});
+
+app.post('/dlq', (req, res) => {
+  const { type, payload, errorMsg } = req.body;
+  if (!type || !payload) return res.status(400).json({ error: "Missing payload" });
+
+  const queue = getDLQ();
+  const newItem = {
+    id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+    type,
+    payload,
+    timestamp: Date.now(),
+    errorMsg: errorMsg || "Google Sibuk"
+  };
+  queue.push(newItem);
+  saveDLQ(queue);
+  
+  console.log(`[DLQ] 📦 Tersimpan di DLQ: ${type}`);
+  res.json({ success: true, data: newItem });
+});
+
+app.delete('/dlq/:id', (req, res) => {
+  const { id } = req.params;
+  const queue = getDLQ();
+  const newQueue = queue.filter(q => q.id !== id);
+  saveDLQ(newQueue);
+  
+  console.log(`[DLQ] 🗑️ Dihapus dari DLQ: ${id}`);
+  res.json({ success: true });
+});
+
 const PORT = 3002;
 server.listen(PORT, () => {
   console.log(`=======================================================`);
