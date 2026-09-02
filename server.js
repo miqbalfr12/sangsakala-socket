@@ -362,3 +362,53 @@ server.listen(PORT, () => {
   console.log(`📡 Memantau semua aktivitas real-time...`);
   console.log(`=======================================================`);
 });
+
+
+// ==========================================
+// AUTO RETRY DLQ (Setiap 5 Menit)
+// ==========================================
+setInterval(async () => {
+  const queue = getDLQ();
+  if (queue.length === 0) return;
+
+  console.log(`[DLQ] ⏳ Memulai Auto-Retry untuk ${queue.length} antrean nyangkut...`);
+  
+  const GAS_URL = process.env.SCORE_VIEWER_GAS_URL || "https://script.google.com/macros/s/AKfycbzVSzJ4EJBpMYr4rK-3OJ-eHMC1WXI_kSu19yxbdS9YDf-xI8ltmVHuBvW0MTlxXnMq/exec";
+  
+  let successCount = 0;
+  for (const item of queue) {
+    try {
+      const googlePayload = {
+        action: item.type,
+        isMaster: true,
+        spreadsheetId: "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8",
+        ...item.payload
+      };
+
+      const response = await fetch(GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(googlePayload)
+      });
+      const text = await response.text();
+      const data = JSON.parse(text);
+
+      if (data.status === 'success') {
+        // Hapus dari DLQ
+        const currentQueue = getDLQ();
+        const newQueue = currentQueue.filter(q => q.id !== item.id);
+        saveDLQ(newQueue);
+        successCount++;
+        console.log(`[DLQ] ✅ Berhasil auto-retry antrean ID: ${item.id}`);
+      }
+    } catch (err) {
+      console.log(`[DLQ] ⚠️ Auto-retry gagal untuk ID ${item.id}, biarkan di antrean.`);
+    }
+    // Jeda 5 detik antar item agar Google tidak ngamuk
+    await new Promise(r => setTimeout(r, 5000));
+  }
+  
+  if (successCount > 0) {
+    scheduleRefresh(); // Refresh cache setelah auto-retry berhasil
+  }
+}, 5 * 60 * 1000); // 5 Menit
