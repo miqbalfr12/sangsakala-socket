@@ -115,30 +115,131 @@ const CACHE_TTL = 600000; // 10 menit (otomatis di-reset kalau ada input skor)
 // Timer di-reset setiap kali ada submit baru.
 // ==========================================
 let refreshDebounceTimer = null;
+let isPreWarming = false;
+let needsAnotherWarm = false;
 
 function scheduleRefresh() {
-  // Batalkan timer yang sedang berjalan jika ada submit baru
   if (refreshDebounceTimer) {
     clearTimeout(refreshDebounceTimer);
-    console.log(`[🔄] DEBOUNCE    | Submit baru masuk! Timer refresh di-reset, tunggu 3 detik lagi...`);
+    console.log("[🔄] DEBOUNCE    | Submit baru masuk! Timer refresh di-reset, tunggu 3 detik lagi...");
   }
 
   refreshDebounceTimer = setTimeout(async () => {
     refreshDebounceTimer = null;
-
-    // Ambil daftar URL yang sedang aktif di cache
-    const urlsToRefresh = Object.keys(memoryCache);
-
-    if (urlsToRefresh.length === 0) {
-      // Tidak ada URL yang perlu di-warm, langsung broadcast
-      console.log(`[📢] BROADCAST   | Tidak ada URL di cache, broadcast langsung.`);
-      io.emit('livescore_updated');
+    
+    if (isPreWarming) {
+      console.log("[🔒] WARM LOCK   | Pre-warm sedang berjalan, dijadwalkan ulang setelah selesai.");
+      needsAnotherWarm = true;
       return;
     }
+    
+    await runPreWarm();
+  }, 3000);
+}
 
-    // Pre-warm: fetch data segar dari Google untuk semua URL secara SEKUENSIAL (bukan paralel)
-    // untuk menghindari HTTP 429 Too Many Requests dari Google
-    console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL dari Google Sheets (Sekuensial)...`);
+async function runPreWarm() {
+  isPreWarming = true;
+  needsAnotherWarm = false;
+
+  const urlsToRefresh = Object.keys(memoryCache);
+  if (urlsToRefresh.length === 0) {
+    console.log("[📢] BROADCAST   | Tidak ada URL di cache, broadcast langsung.");
+    io.emit('livescore_updated');
+    isPreWarming = false;
+    return;
+  }
+
+  console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL dari Google Sheets (Sekuensial)...`);
+
+  for (const url of urlsToRefresh) {
+    try {
+      let response;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        response = await fetch(url);
+        if (response.ok) break;
+        if (response.status === 429 && attempt < 3) {
+          console.log(`[⚠️] WARM 429    | Terlalu banyak request. Tunggu ${attempt * 1.5}s sebelum coba lagi...`);
+          await new Promise(res => setTimeout(res, attempt * 1500));
+        } else { break; }
+      }
+
+      if (response.ok) {
+        const freshData = await response.json();
+        if (freshData && freshData.values && freshData.values.length > 0) {
+          memoryCache[url] = { data: freshData, timestamp: Date.now() };
+          console.log(`[✅] PRE-WARM OK | Cache dipanaskan: ${url.substring(0, 60)}...`);
+        } else {
+          console.log(`[⚠️] WARM SKIP   | Data Google kosong/parsial, tidak disimpan ke cache.`);
+        }
+      } else {
+        console.log(`[⚠️] WARM FAIL   | Google mengembalikan status ${response.status}.`);
+      }
+    } catch (err) {
+      console.log(`[❌] WARM ERROR  | Gagal pre-warm: ${err.message}`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+
+  console.log("[📢] BROADCAST   | Cache hangat & valid. Semua Live Score diperintahkan refresh!");
+  io.emit('livescore_updated');
+
+  isPreWarming = false;
+  if (needsAnotherWarm) {
+    console.log("[🔄] WARM RESTART| Menjalankan pre-warm ulang karena ada submit saat proses berlangsung...");
+    scheduleRefresh();
+  }
+}
+
+// ==========================================
+// PROXY CACHING (Tameng Google Sheets)
+// ==========================================
+let memoryCache = {}; // Format: { "url": { data: {}, timestamp: 12345 } }
+const CACHE_TTL = 600000; // 10 menit (otomatis di-reset kalau ada input skor)
+
+// ==========================================
+// DEBOUNCED CACHE REFRESH
+// Menjamin hanya 1 siklus pre-warm yang jalan,
+// meskipun 5 operator submit serentak dalam 3 detik.
+// Timer di-reset setiap kali ada submit baru.
+// ==========================================
+
+let refreshDebounceTimer = null;
+let isPreWarming = false;
+let needsAnotherWarm = false;
+
+function scheduleRefresh() {
+  if (refreshDebounceTimer) {
+    clearTimeout(refreshDebounceTimer);
+    console.log("[🔄] DEBOUNCE    | Submit baru masuk! Timer refresh di-reset, tunggu 3 detik lagi...");
+  }
+
+  refreshDebounceTimer = setTimeout(async () => {
+    refreshDebounceTimer = null;
+    
+    if (isPreWarming) {
+      console.log("[🔒] WARM LOCK   | Pre-warm sedang berjalan, dijadwalkan ulang setelah selesai.");
+      needsAnotherWarm = true;
+      return;
+    }
+    
+    await runPreWarm();
+  }, 3000);
+}
+
+async function runPreWarm() {
+  isPreWarming = true;
+  needsAnotherWarm = false;
+
+  const urlsToRefresh = Object.keys(memoryCache);
+  if (urlsToRefresh.length === 0) {
+    console.log("[📢] BROADCAST   | Tidak ada URL di cache, broadcast langsung.");
+    io.emit('livescore_updated');
+    isPreWarming = false;
+    return;
+  }
+
+  console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL dari Google Sheets (Sekuensial)...`);
+
     
     for (const url of urlsToRefresh) {
       try {
