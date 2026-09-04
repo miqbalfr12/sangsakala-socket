@@ -52,6 +52,7 @@ io.on('connection', (socket) => {
     io.emit('global_state_changed', globalState);
   });
 
+  socket.on("force_logout_all", () => { io.emit("force_logout"); console.log("[LOGOUT] Force logout signal broadcasted to all panitia clients!"); });
   socket.on('send_push_notification', (data) => {
     const { title, body } = data;
     console.log(`[📣] NOTIF SENT  | Panitia mengirim notifikasi: "${title}" — "${body}"`);
