@@ -270,8 +270,7 @@ app.get('/proxy', async (req, res) => {
     }
 
     const data = await response.json();
-
-    // 3. Simpan ke cache
+    // 3. Simpan ke cache
     memoryCache[targetUrl] = { data, timestamp: now };
     console.log(`[💾] CACHE STORE | Disimpan ke cache: ${targetUrl.substring(0, 50)}...`);
 
@@ -288,13 +287,18 @@ app.get('/proxy', async (req, res) => {
 });
 
 // ==========================================
-// MANUAL CLEAR CACHE (Dari tombol Controller)
+// MANUAL CLEAR CACHE (Dari tombol Controller / sangsakala-api)
 // ==========================================
 app.post('/clear-cache', (req, res) => {
   const kategori = req.body ? req.body.kategori : null;
-  console.log(`[🛠️] MANUAL CLR  | Tombol Force Refresh ditekan dari Controller!`);
-  scheduleRefresh(kategori); // Pakai debounce yang sama agar tidak bentrok
-  res.json({ success: true, message: "Cache refresh scheduled (debounced)" });
+  console.log(`[🛠️] LIVE NOTIF  | Notifikasi DB Lokal/Refresh diterima! Kategori: ${kategori || 'ALL'}`);
+  
+  // ⚡ SEGERA broadcast ke seluruh browser penonton live tanpa menunggu Google Sheets
+  io.emit('livescore_updated', { kategori });
+  io.emit('stages_updated', { kategori });
+
+  scheduleRefresh(kategori); // Background pre-warm jika ada Google Sheets cache
+  res.json({ success: true, message: "Live score refresh broadcasted instantly" });
 });
 
 // ==========================================
@@ -326,7 +330,6 @@ const saveDLQ = (queue) => {
 app.get('/dlq', (req, res) => {
   res.json({ success: true, data: getDLQ() });
 });
-
 app.post('/dlq', (req, res) => {
   const { type, payload, errorMsg } = req.body;
   if (!type || !payload) return res.status(400).json({ error: "Missing payload" });
