@@ -23,7 +23,8 @@ let globalState = {
   rambahan: "Rambahan 1",
   tanding: false,
   upp: false,
-  sertifikat: false
+  sertifikat: false,
+  allowRunnerManualRambahan: false
 };
 
 // Helper untuk mengirim format simple ke client: { "row_5": "Budi" }
@@ -48,6 +49,7 @@ io.on('connection', (socket) => {
     if (typeof data.tanding !== 'undefined') globalState.tanding = data.tanding;
     if (typeof data.upp !== 'undefined') globalState.upp = data.upp;
     if (typeof data.sertifikat !== 'undefined') globalState.sertifikat = data.sertifikat;
+    if (typeof data.allowRunnerManualRambahan !== 'undefined') globalState.allowRunnerManualRambahan = data.allowRunnerManualRambahan;
     console.log(`[🎯] GLOBAL STATE| Diperbarui:`, JSON.stringify(globalState));
     io.emit('global_state_changed', globalState);
   });
@@ -419,3 +421,5 @@ setInterval(async () => {
     scheduleRefresh(); // Refresh cache setelah auto-retry berhasil
   }
 }, 5 * 60 * 1000); // 5 Menit
+
+
