@@ -378,6 +378,9 @@ setInterval(async () => {
   console.log(`[DLQ] ⏳ Memulai Auto-Retry untuk ${queue.length} antrean nyangkut...`);
   
   const GAS_URL = process.env.SCORE_VIEWER_GAS_URL || "https://script.google.com/macros/s/AKfycbzVSzJ4EJBpMYr4rK-3OJ-eHMC1WXI_kSu19yxbdS9YDf-xI8ltmVHuBvW0MTlxXnMq/exec";
+  if (process.env.DISABLE_GAS === "true" || GAS_URL === "disabled") {
+    return;
+  }
   
   let successCount = 0;
   for (const item of queue) {
