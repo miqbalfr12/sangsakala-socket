@@ -2,6 +2,8 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
 
 const app = express();
 app.use(cors());
@@ -19,13 +21,38 @@ const io = new Server(server, {
 const activeLocks = {};
 
 // Global State Turnamen (diatur oleh Komandan Lapangan)
-let globalState = {
-  rambahan: "Rambahan 1",
-  tanding: false,
-  upp: false,
-  sertifikat: false,
-  allowRunnerManualRambahan: false
+const stateFile = path.join(__dirname, 'state.json');
+const loadGlobalState = () => {
+  try {
+    if (fs.existsSync(stateFile)) {
+      const raw = fs.readFileSync(stateFile, 'utf8');
+      return JSON.parse(raw);
+    }
+  } catch (err) {
+    console.error('[STATE] Error reading state.json:', err);
+  }
+  return {
+    rambahan: "Rambahan 1",
+    tanding: false,
+    upp: false,
+    sertifikat: false,
+    allowRunnerManualRambahan: false
+  };
 };
+
+let globalState = loadGlobalState();
+
+const saveGlobalState = (state) => {
+  try {
+    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[STATE] Error saving state.json:', err);
+  }
+};
+
+app.get('/global-state', (req, res) => {
+  res.json({ success: true, state: globalState });
+});
 
 // Helper untuk mengirim format simple ke client: { "row_5": "Budi" }
 const getSimpleLocks = () => {
@@ -50,6 +77,7 @@ io.on('connection', (socket) => {
     if (typeof data.upp !== 'undefined') globalState.upp = data.upp;
     if (typeof data.sertifikat !== 'undefined') globalState.sertifikat = data.sertifikat;
     if (typeof data.allowRunnerManualRambahan !== 'undefined') globalState.allowRunnerManualRambahan = data.allowRunnerManualRambahan;
+    saveGlobalState(globalState);
     console.log(`[🎯] GLOBAL STATE| Diperbarui:`, JSON.stringify(globalState));
     io.emit('global_state_changed', globalState);
   });
@@ -306,8 +334,6 @@ app.post('/clear-cache', (req, res) => {
 // ==========================================
 // DEAD LETTER QUEUE (DLQ)
 // ==========================================
-const fs = require('fs');
-const path = require('path');
 const dlqFile = path.join(__dirname, 'dlq.json');
 
 const getDLQ = () => {
