@@ -34,6 +34,7 @@ const loadGlobalState = () => {
   return {
     rambahan: "Rambahan 1",
     tanding: false,
+    aduan: false,
     upp: false,
     sertifikat: false,
     allowRunnerManualRambahan: false
@@ -71,9 +72,10 @@ io.on('connection', (socket) => {
   socket.emit('sync_global_state', globalState);
 
   socket.on('set_global_state', (data) => {
-    // Update field apapun yang dikirim (rambahan, tanding, upp, sertifikat)
+    // Update field apapun yang dikirim (rambahan, tanding, aduan, upp, sertifikat)
     if (typeof data.rambahan !== 'undefined') globalState.rambahan = data.rambahan;
     if (typeof data.tanding !== 'undefined') globalState.tanding = data.tanding;
+    if (typeof data.aduan !== 'undefined') globalState.aduan = data.aduan;
     if (typeof data.upp !== 'undefined') globalState.upp = data.upp;
     if (typeof data.sertifikat !== 'undefined') globalState.sertifikat = data.sertifikat;
     if (typeof data.allowRunnerManualRambahan !== 'undefined') globalState.allowRunnerManualRambahan = data.allowRunnerManualRambahan;
