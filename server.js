@@ -20,39 +20,73 @@ const io = new Server(server, {
 // Menyimpan state lock secara detail: { "row_5": { panitiaName: "Budi", socketId: "ABC" } }
 const activeLocks = {};
 
-// Global State Turnamen (diatur oleh Komandan Lapangan)
+// Global State Turnamen per Event
 const stateFile = path.join(__dirname, 'state.json');
-const loadGlobalState = () => {
+const DEFAULT_EVENT = 'indonesia-horsebow-competition-2026';
+
+const defaultEventState = () => ({
+  rambahan: "Rambahan 1",
+  tanding: false,
+  aduan: false,
+  upp: false,
+  sertifikat: false,
+  allowRunnerManualRambahan: false
+});
+
+const loadAllStates = () => {
   try {
     if (fs.existsSync(stateFile)) {
       const raw = fs.readFileSync(stateFile, 'utf8');
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      if (parsed.events) return parsed;
+      // Migrasi flat object menjadi format per event
+      return {
+        events: {
+          [DEFAULT_EVENT]: parsed,
+          'scoring-day-selekcab-garut-2026': defaultEventState()
+        }
+      };
     }
   } catch (err) {
     console.error('[STATE] Error reading state.json:', err);
   }
   return {
-    rambahan: "Rambahan 1",
-    tanding: false,
-    aduan: false,
-    upp: false,
-    sertifikat: false,
-    allowRunnerManualRambahan: false
+    events: {
+      [DEFAULT_EVENT]: {
+        rambahan: "Rambahan 1",
+        tanding: "done",
+        aduan: "done",
+        upp: "done",
+        sertifikat: "done",
+        allowRunnerManualRambahan: false
+      },
+      'scoring-day-selekcab-garut-2026': defaultEventState()
+    }
   };
 };
 
-let globalState = loadGlobalState();
+let allStates = loadAllStates();
 
-const saveGlobalState = (state) => {
+const getEventState = (slug) => {
+  const s = slug || DEFAULT_EVENT;
+  if (!allStates.events) allStates.events = {};
+  if (!allStates.events[s]) {
+    allStates.events[s] = defaultEventState();
+  }
+  return allStates.events[s];
+};
+
+const saveAllStates = () => {
   try {
-    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
+    fs.writeFileSync(stateFile, JSON.stringify(allStates, null, 2), 'utf8');
   } catch (err) {
     console.error('[STATE] Error saving state.json:', err);
   }
 };
 
 app.get('/global-state', (req, res) => {
-  res.json({ success: true, state: globalState });
+  const eventSlug = req.query.event || DEFAULT_EVENT;
+  res.json({ success: true, state: getEventState(eventSlug) });
 });
 
 // Helper untuk mengirim format simple ke client: { "row_5": "Budi" }
@@ -66,22 +100,35 @@ const getSimpleLocks = () => {
 
 io.on('connection', (socket) => {
   const clientIp = socket.handshake.headers['x-forwarded-for'] || socket.handshake.address;
-  console.log(`[+] CONNECTED   | Client: ${socket.id} | IP: ${clientIp}`);
+  let clientEvent = socket.handshake.query?.event || DEFAULT_EVENT;
+  socket.join(clientEvent);
+  console.log(`[+] CONNECTED   | Client: ${socket.id} | IP: ${clientIp} | Event: ${clientEvent}`);
 
   socket.emit('sync_locks', getSimpleLocks());
-  socket.emit('sync_global_state', globalState);
+  socket.emit('sync_global_state', getEventState(clientEvent));
+
+  socket.on('join_event', (slug) => {
+    if (slug) {
+      socket.leave(clientEvent);
+      clientEvent = slug;
+      socket.join(clientEvent);
+      socket.emit('sync_global_state', getEventState(clientEvent));
+    }
+  });
 
   socket.on('set_global_state', (data) => {
-    // Update field apapun yang dikirim (rambahan, tanding, aduan, upp, sertifikat)
-    if (typeof data.rambahan !== 'undefined') globalState.rambahan = data.rambahan;
-    if (typeof data.tanding !== 'undefined') globalState.tanding = data.tanding;
-    if (typeof data.aduan !== 'undefined') globalState.aduan = data.aduan;
-    if (typeof data.upp !== 'undefined') globalState.upp = data.upp;
-    if (typeof data.sertifikat !== 'undefined') globalState.sertifikat = data.sertifikat;
-    if (typeof data.allowRunnerManualRambahan !== 'undefined') globalState.allowRunnerManualRambahan = data.allowRunnerManualRambahan;
-    saveGlobalState(globalState);
-    console.log(`[🎯] GLOBAL STATE| Diperbarui:`, JSON.stringify(globalState));
-    io.emit('global_state_changed', globalState);
+    const targetEvent = data.eventSlug || clientEvent || DEFAULT_EVENT;
+    const evState = getEventState(targetEvent);
+    if (typeof data.rambahan !== 'undefined') evState.rambahan = data.rambahan;
+    if (typeof data.tanding !== 'undefined') evState.tanding = data.tanding;
+    if (typeof data.aduan !== 'undefined') evState.aduan = data.aduan;
+    if (typeof data.upp !== 'undefined') evState.upp = data.upp;
+    if (typeof data.sertifikat !== 'undefined') evState.sertifikat = data.sertifikat;
+    if (typeof data.allowRunnerManualRambahan !== 'undefined') evState.allowRunnerManualRambahan = data.allowRunnerManualRambahan;
+    saveAllStates();
+    console.log(`[🎯] GLOBAL STATE [${targetEvent}]| Diperbarui:`, JSON.stringify(evState));
+    io.to(targetEvent).emit('global_state_changed', evState);
+    io.emit('global_state_changed', evState);
   });
 
   socket.on("force_logout_all", () => { io.emit("force_logout"); console.log("[LOGOUT] Force logout signal broadcasted to all panitia clients!"); });
