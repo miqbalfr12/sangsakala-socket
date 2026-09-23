@@ -1,0 +1,80 @@
+[
+  {
+    "id": "17896360543076dwbr",
+    "type": "input-score",
+    "payload": {
+      "dataEntryName": "Om Anas",
+      "queueRowIndex": 2,
+      "idPeserta": "P-6VNB9J",
+      "kategori": "u9-pa",
+      "tahapan": "KUALIFIKASI",
+      "rambahan": 2,
+      "scores": [
+        "1",
+        "2",
+        "3",
+        "5",
+        "5",
+        "5",
+        "3",
+        "6",
+        "M"
+      ],
+      "photoUrl": "/uploads/scorecards/1789635994576_P-6VNB9J_KUALIFIKASI___Rambahan_2.jpg"
+    },
+    "timestamp": 1789636054309,
+    "errorMsg": "Server Google sedang sibuk atau menolak permintaan (Rate Limit)."
+  },
+  {
+    "id": "1789636095442hezac",
+    "type": "input-score",
+    "payload": {
+      "dataEntryName": "Om Anas",
+      "queueRowIndex": 2,
+      "idPeserta": "P-6VNB9J",
+      "kategori": "u9-pa",
+      "tahapan": "KUALIFIKASI",
+      "rambahan": 2,
+      "scores": [
+        "1",
+        "2",
+        "3",
+        "5",
+        "5",
+        "5",
+        "3",
+        "6",
+        "M"
+      ],
+      "photoUrl": "/uploads/scorecards/1789635994576_P-6VNB9J_KUALIFIKASI___Rambahan_2.jpg"
+    },
+    "timestamp": 1789636095443,
+    "errorMsg": "Server Google sedang sibuk atau menolak permintaan (Rate Limit)."
+  },
+  {
+    "id": "1789636149413939fl",
+    "type": "input-score",
+    "payload": {
+      "dataEntryName": "Om Anas",
+      "queueRowIndex": 2,
+      "idPeserta": "P-6VNB9J",
+      "kategori": "u9-pa",
+      "tahapan": "KUALIFIKASI",
+      "rambahan": 2,
+      "scores": [
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1",
+        "1"
+      ],
+      "photoUrl": "/uploads/scorecards/1789635994576_P-6VNB9J_KUALIFIKASI___Rambahan_2.jpg"
+    },
+    "timestamp": 1789636149413,
+    "errorMsg": "Server Google sedang sibuk atau menolak permintaan (Rate Limit)."
+  }
+]
