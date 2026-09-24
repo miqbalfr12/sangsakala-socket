@@ -376,13 +376,21 @@ app.get('/proxy', async (req, res) => {
 // MANUAL CLEAR CACHE (Dari tombol Controller / sangsakala-api)
 // ==========================================
 const isAuthorizedInternalOp = (req) => {
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
-  const isLocal = ip.includes('127.0.0.1') || ip.includes('::1') || req.ip === '127.0.0.1';
-  if (isLocal) return true;
+  // 1. Cek Header Secret Internal Server (sangsakala-api / Next.js)
   const secret = req.headers['x-socket-secret'];
   if (secret && secret === (process.env.SOCKET_SECRET || 'SANGSAKALA_SECRET')) return true;
+
+  // 2. Cek Master PIN (Bypass darurat)
   const pin = req.headers['x-pin'] || (req.body && req.body.pin);
   if (pin && (pin === (process.env.MASTER_PIN || '082026') || pin === '082026')) return true;
+
+  // 3. Cek Koneksi Internal Murni (Langsung ke localhost:3002 tanpa melalui reverse proxy publik)
+  const forwarded = req.headers['x-forwarded-for'];
+  const remoteIp = req.socket.remoteAddress || '';
+  if (!forwarded && (remoteIp.includes('127.0.0.1') || remoteIp.includes('::1') || req.ip === '127.0.0.1')) {
+    return true;
+  }
+
   return false;
 };
 
