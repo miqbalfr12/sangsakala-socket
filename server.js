@@ -77,11 +77,9 @@ const getEventState = (slug) => {
 };
 
 const saveAllStates = () => {
-  try {
-    fs.writeFileSync(stateFile, JSON.stringify(allStates, null, 2), 'utf8');
-  } catch (err) {
+  fs.promises.writeFile(stateFile, JSON.stringify(allStates, null, 2), 'utf8').catch((err) => {
     console.error('[STATE] Error saving state.json:', err);
-  }
+  });
 };
 
 app.get('/global-state', (req, res) => {
@@ -315,6 +313,15 @@ app.get('/proxy', async (req, res) => {
     return res.status(400).json({ error: "Missing url parameter" });
   }
 
+  // Proteksi SSRF: Hanya izinkan domain Google API resmi jika ada fallback lama
+  if (
+    typeof targetUrl !== "string" ||
+    (!targetUrl.startsWith("https://sheets.googleapis.com/") &&
+     !targetUrl.startsWith("https://script.google.com/"))
+  ) {
+    return res.status(403).json({ error: "Forbidden: Proxy hanya diizinkan untuk endpoint resmi Google API" });
+  }
+
   const now = Date.now();
 
   // 1. Cek cache — sajikan dari RAM jika masih valid
@@ -368,7 +375,22 @@ app.get('/proxy', async (req, res) => {
 // ==========================================
 // MANUAL CLEAR CACHE (Dari tombol Controller / sangsakala-api)
 // ==========================================
+const isAuthorizedInternalOp = (req) => {
+  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+  const isLocal = ip.includes('127.0.0.1') || ip.includes('::1') || req.ip === '127.0.0.1';
+  if (isLocal) return true;
+  const secret = req.headers['x-socket-secret'];
+  if (secret && secret === (process.env.SOCKET_SECRET || 'SANGSAKALA_SECRET')) return true;
+  const pin = req.headers['x-pin'] || (req.body && req.body.pin);
+  if (pin && (pin === (process.env.MASTER_PIN || '082026') || pin === '082026')) return true;
+  return false;
+};
+
 app.post('/clear-cache', (req, res) => {
+  if (!isAuthorizedInternalOp(req)) {
+    return res.status(403).json({ success: false, error: "Forbidden: Akses hanya diizinkan untuk internal server atau dengan PIN" });
+  }
+
   const kategori = req.body ? req.body.kategori : null;
   console.log(`[🛠️] LIVE NOTIF  | Notifikasi DB Lokal/Refresh diterima! Kategori: ${kategori || 'ALL'}`);
   
@@ -397,17 +419,17 @@ const getDLQ = () => {
 };
 
 const saveDLQ = (queue) => {
-  try {
-    fs.writeFileSync(dlqFile, JSON.stringify(queue, null, 2), 'utf8');
-  } catch (err) {
+  fs.promises.writeFile(dlqFile, JSON.stringify(queue, null, 2), 'utf8').catch((err) => {
     console.error('[DLQ] Error saving DLQ:', err);
-  }
+  });
 };
 
 app.get('/dlq', (req, res) => {
+  if (!isAuthorizedInternalOp(req)) return res.status(403).json({ error: "Forbidden" });
   res.json({ success: true, data: getDLQ() });
 });
 app.post('/dlq', (req, res) => {
+  if (!isAuthorizedInternalOp(req)) return res.status(403).json({ error: "Forbidden" });
   const { type, payload, errorMsg } = req.body;
   if (!type || !payload) return res.status(400).json({ error: "Missing payload" });
 
@@ -446,55 +468,10 @@ server.listen(PORT, () => {
 
 
 // ==========================================
-// AUTO RETRY DLQ (Setiap 5 Menit)
+// AUTO RETRY DLQ (DEPRECATED & DISABLED)
 // ==========================================
-setInterval(async () => {
-  const queue = getDLQ();
-  if (queue.length === 0) return;
-
-  console.log(`[DLQ] ⏳ Memulai Auto-Retry untuk ${queue.length} antrean nyangkut...`);
-  
-  const GAS_URL = process.env.SCORE_VIEWER_GAS_URL || "https://script.google.com/macros/s/AKfycbzVSzJ4EJBpMYr4rK-3OJ-eHMC1WXI_kSu19yxbdS9YDf-xI8ltmVHuBvW0MTlxXnMq/exec";
-  if (process.env.DISABLE_GAS === "true" || GAS_URL === "disabled") {
-    return;
-  }
-  
-  let successCount = 0;
-  for (const item of queue) {
-    try {
-      const googlePayload = {
-        action: item.type,
-        isMaster: true,
-        spreadsheetId: "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8",
-        ...item.payload
-      };
-
-      const response = await fetch(GAS_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(googlePayload)
-      });
-      const text = await response.text();
-      const data = JSON.parse(text);
-
-      if (data.status === 'success') {
-        // Hapus dari DLQ
-        const currentQueue = getDLQ();
-        const newQueue = currentQueue.filter(q => q.id !== item.id);
-        saveDLQ(newQueue);
-        successCount++;
-        console.log(`[DLQ] ✅ Berhasil auto-retry antrean ID: ${item.id}`);
-      }
-    } catch (err) {
-      console.log(`[DLQ] ⚠️ Auto-retry gagal untuk ID ${item.id}, biarkan di antrean.`);
-    }
-    // Jeda 5 detik antar item agar Google tidak ngamuk
-    await new Promise(r => setTimeout(r, 5000));
-  }
-  
-  if (successCount > 0) {
-    scheduleRefresh(); // Refresh cache setelah auto-retry berhasil
-  }
-}, 5 * 60 * 1000); // 5 Menit
+// Google Spreadsheet & GAS sudah 100% dipensiunkan.
+// Seluruh sistem sekarang menggunakan PostgreSQL 16 + Bun Hono.
+// Auto-retry DLQ dinonaktifkan permanen untuk efisiensi CPU dan RAM.
 
 
