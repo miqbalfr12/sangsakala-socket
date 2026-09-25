@@ -17,8 +17,16 @@ const io = new Server(server, {
   }
 });
 
-// Menyimpan state lock secara detail: { "row_5": { panitiaName: "Budi", socketId: "ABC" } }
-const activeLocks = {};
+// Integrasi Redis untuk Mutex Lock yang skalabel & anti Race-Condition
+const Redis = require('ioredis');
+const redis = new Redis(process.env.REDIS_URL || 'redis://127.0.0.1:6379');
+
+redis.on('connect', () => {
+  console.log('[REDIS] Terhubung ke Redis untuk Manajemen Penguncian Antrean.');
+});
+redis.on('error', (err) => {
+  console.error('[REDIS] Gagal terhubung:', err.message);
+});
 
 // Global State Turnamen per Event
 const stateFile = path.join(__dirname, 'state.json');
@@ -88,21 +96,35 @@ app.get('/global-state', (req, res) => {
 });
 
 // Helper untuk mengirim format simple ke client: { "row_5": "Budi" }
-const getSimpleLocks = () => {
+const getSimpleLocks = async () => {
   const simple = {};
-  for (const [qId, lock] of Object.entries(activeLocks)) {
-    simple[qId] = lock.panitiaName;
+  try {
+    const keys = await redis.keys('lock:*');
+    if (keys.length > 0) {
+      const values = await redis.mget(keys);
+      keys.forEach((key, idx) => {
+        if (values[idx]) {
+          const qId = key.replace('lock:', '');
+          try {
+            const parsed = JSON.parse(values[idx]);
+            simple[qId] = parsed.panitiaName;
+          } catch(e) {}
+        }
+      });
+    }
+  } catch(e) {
+    console.error('[REDIS] Error getSimpleLocks:', e);
   }
   return simple;
 };
 
-io.on('connection', (socket) => {
+io.on('connection', async (socket) => {
   const clientIp = socket.handshake.headers['x-forwarded-for'] || socket.handshake.address;
   let clientEvent = socket.handshake.query?.event || DEFAULT_EVENT;
   socket.join(clientEvent);
   console.log(`[+] CONNECTED   | Client: ${socket.id} | IP: ${clientIp} | Event: ${clientEvent}`);
 
-  socket.emit('sync_locks', getSimpleLocks());
+  socket.emit('sync_locks', await getSimpleLocks());
   socket.emit('sync_global_state', getEventState(clientEvent));
 
   socket.on('join_event', (slug) => {
@@ -136,19 +158,45 @@ io.on('connection', (socket) => {
     io.emit('push_notification', { title, body });
   });
 
-  socket.on('lock_item', (data) => {
+  socket.on('lock_item', async (data) => {
     const { queueId, panitiaName } = data;
-    activeLocks[queueId] = { panitiaName, socketId: socket.id };
-    console.log(`[🔒] LOCKED      | Antrean [ID: ${queueId}] sedang dikerjakan oleh "${panitiaName}"`);
-    io.emit('item_locked', { queueId, panitiaName });
+    const lockKey = `lock:${queueId}`;
+    const sockLockKey = `sock_locks:${socket.id}`;
+    const payload = JSON.stringify({ panitiaName, socketId: socket.id });
+
+    try {
+      const acquired = await redis.setnx(lockKey, payload);
+      if (acquired) {
+        await redis.expire(lockKey, 300); // 5 menit TTL
+        await redis.sadd(sockLockKey, queueId);
+        await redis.expire(sockLockKey, 300);
+        
+        console.log(`[🔒] LOCKED      | Antrean [ID: ${queueId}] sedang dikerjakan oleh "${panitiaName}" (Redis)`);
+        io.emit('item_locked', { queueId, panitiaName });
+      } else {
+        console.log(`[⚠️] LOCK DENIED | "${panitiaName}" gagal mengunci [ID: ${queueId}] (Sudah dikunci)`);
+        socket.emit('lock_denied', { queueId });
+      }
+    } catch (e) {
+      console.error('[REDIS] Error lock_item:', e);
+    }
   });
 
-  socket.on('unlock_item', (data) => {
+  socket.on('unlock_item', async (data) => {
     const { queueId, panitiaName } = data;
-    if (activeLocks[queueId]) {
-      delete activeLocks[queueId];
-      console.log(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas oleh "${panitiaName || 'Sistem'}"`);
-      io.emit('item_unlocked', { queueId });
+    const lockKey = `lock:${queueId}`;
+    const sockLockKey = `sock_locks:${socket.id}`;
+
+    try {
+      const lockData = await redis.get(lockKey);
+      if (lockData) {
+        await redis.del(lockKey);
+        await redis.srem(sockLockKey, queueId);
+        console.log(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas oleh "${panitiaName || 'Sistem'}" (Redis)`);
+        io.emit('item_unlocked', { queueId });
+      }
+    } catch (e) {
+      console.error('[REDIS] Error unlock_item:', e);
     }
   });
 
@@ -157,9 +205,16 @@ io.on('connection', (socket) => {
     io.emit('queue_added', item);
   });
 
-  socket.on('queue_completed', (data) => {
+  socket.on('queue_completed', async (data) => {
     const { queueId, panitiaName } = data;
-    if (activeLocks[queueId]) delete activeLocks[queueId];
+    const lockKey = `lock:${queueId}`;
+    
+    try {
+      await redis.del(lockKey);
+    } catch (e) {
+      console.error('[REDIS] Error queue_completed:', e);
+    }
+    
     console.log(`[✅] COMPLETED   | Antrean [ID: ${queueId}] beres diinput oleh "${panitiaName || 'Sistem'}"`);
     io.emit('item_completed', data);
 
@@ -168,14 +223,22 @@ io.on('connection', (socket) => {
     scheduleRefresh(data.kategori);
   });
 
-  socket.on('disconnect', (reason) => {
+  socket.on('disconnect', async (reason) => {
     console.log(`[-] DISCONNECTED| Client: ${socket.id} terputus. Alasan: ${reason}`);
-    for (const [queueId, lock] of Object.entries(activeLocks)) {
-      if (lock.socketId === socket.id) {
-        delete activeLocks[queueId];
-        console.log(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${queueId}] dilepas otomatis karena browser ditutup!`);
-        io.emit('item_unlocked', { queueId });
+    const sockLockKey = `sock_locks:${socket.id}`;
+    
+    try {
+      const myLocks = await redis.smembers(sockLockKey);
+      if (myLocks && myLocks.length > 0) {
+        for (const qId of myLocks) {
+          await redis.del(`lock:${qId}`);
+          console.log(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${qId}] dilepas otomatis (Redis) karena browser ditutup!`);
+          io.emit('item_unlocked', { queueId: qId });
+        }
       }
+      await redis.del(sockLockKey);
+    } catch (e) {
+      console.error('[REDIS] Error auto-unlock on disconnect:', e);
     }
   });
 });
