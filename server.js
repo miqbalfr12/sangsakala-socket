@@ -18,15 +18,101 @@ const io = new Server(server, {
 });
 
 // Integrasi Redis untuk Mutex Lock yang skalabel & anti Race-Condition
-const Redis = require('ioredis');
-const redis = new Redis(process.env.REDIS_URL || 'redis://127.0.0.1:6379');
+// Graceful Fallback: Jika Redis tidak tersedia (lokal dev), pakai in-memory Map
+let redis = null;
+let useMemoryFallback = false;
 
-redis.on('connect', () => {
-  console.log('[REDIS] Terhubung ke Redis untuk Manajemen Penguncian Antrean.');
-});
-redis.on('error', (err) => {
-  console.error('[REDIS] Gagal terhubung:', err.message);
-});
+// In-Memory Fallback Store (pengganti Redis jika offline)
+const memLocks = new Map();     // key -> JSON payload
+const memSockLocks = new Map(); // socketId -> Set<queueId>
+
+try {
+  const Redis = require('ioredis');
+  const redisInstance = new Redis(process.env.REDIS_URL || 'redis://127.0.0.1:6379', {
+    maxRetriesPerRequest: 3,
+    retryStrategy(times) {
+      if (times > 3) return null; // Stop retrying after 3 attempts
+      return Math.min(times * 200, 1000);
+    },
+    lazyConnect: true,
+    enableOfflineQueue: false,
+  });
+
+  redisInstance.connect().then(() => {
+    redis = redisInstance;
+    console.log('[REDIS] ✅ Terhubung ke Redis untuk Manajemen Penguncian Antrean.');
+  }).catch(() => {
+    useMemoryFallback = true;
+    console.log('[REDIS] ⚠️ Redis tidak tersedia. Menggunakan In-Memory Lock (mode lokal/dev).');
+  });
+
+  redisInstance.on('error', () => {
+    if (!useMemoryFallback) {
+      useMemoryFallback = true;
+      redis = null;
+      console.log('[REDIS] ⚠️ Koneksi Redis terputus. Beralih ke In-Memory Lock.');
+    }
+  });
+  redisInstance.on('connect', () => {
+    if (useMemoryFallback) {
+      useMemoryFallback = false;
+      redis = redisInstance;
+      console.log('[REDIS] ✅ Reconnected ke Redis! Beralih kembali dari In-Memory.');
+    }
+  });
+} catch (e) {
+  useMemoryFallback = true;
+  console.log('[REDIS] ⚠️ ioredis tidak tersedia. Menggunakan In-Memory Lock.');
+}
+
+// Unified Lock Interface — works identically with Redis or Memory
+const lockStore = {
+  async setnx(key, value) {
+    if (redis && !useMemoryFallback) return redis.setnx(key, value);
+    if (memLocks.has(key)) return 0;
+    memLocks.set(key, value);
+    return 1;
+  },
+  async expire(key, seconds) {
+    if (redis && !useMemoryFallback) return redis.expire(key, seconds);
+    // In-memory TTL: auto-delete after seconds
+    setTimeout(() => memLocks.delete(key), seconds * 1000);
+  },
+  async get(key) {
+    if (redis && !useMemoryFallback) return redis.get(key);
+    return memLocks.get(key) || null;
+  },
+  async del(key) {
+    if (redis && !useMemoryFallback) return redis.del(key);
+    memLocks.delete(key);
+  },
+  async keys(pattern) {
+    if (redis && !useMemoryFallback) return redis.keys(pattern);
+    const prefix = pattern.replace('*', '');
+    return [...memLocks.keys()].filter(k => k.startsWith(prefix));
+  },
+  async mget(keys) {
+    if (redis && !useMemoryFallback) return redis.mget(keys);
+    return keys.map(k => memLocks.get(k) || null);
+  },
+  async sadd(key, member) {
+    if (redis && !useMemoryFallback) return redis.sadd(key, member);
+    if (!memSockLocks.has(key)) memSockLocks.set(key, new Set());
+    memSockLocks.get(key).add(member);
+  },
+  async srem(key, member) {
+    if (redis && !useMemoryFallback) return redis.srem(key, member);
+    memSockLocks.get(key)?.delete(member);
+  },
+  async smembers(key) {
+    if (redis && !useMemoryFallback) return redis.smembers(key);
+    return [...(memSockLocks.get(key) || [])];
+  },
+  async delSockLocks(key) {
+    if (redis && !useMemoryFallback) return redis.del(key);
+    memSockLocks.delete(key);
+  },
+};
 
 // Global State Turnamen per Event
 const stateFile = path.join(__dirname, 'state.json');
@@ -99,9 +185,9 @@ app.get('/global-state', (req, res) => {
 const getSimpleLocks = async () => {
   const simple = {};
   try {
-    const keys = await redis.keys('lock:*');
+    const keys = await lockStore.keys('lock:*');
     if (keys.length > 0) {
-      const values = await redis.mget(keys);
+      const values = await lockStore.mget(keys);
       keys.forEach((key, idx) => {
         if (values[idx]) {
           const qId = key.replace('lock:', '');
@@ -165,11 +251,11 @@ io.on('connection', async (socket) => {
     const payload = JSON.stringify({ panitiaName, socketId: socket.id });
 
     try {
-      const acquired = await redis.setnx(lockKey, payload);
+      const acquired = await lockStore.setnx(lockKey, payload);
       if (acquired) {
-        await redis.expire(lockKey, 300); // 5 menit TTL
-        await redis.sadd(sockLockKey, queueId);
-        await redis.expire(sockLockKey, 300);
+        await lockStore.expire(lockKey, 300); // 5 menit TTL
+        await lockStore.sadd(sockLockKey, queueId);
+        await lockStore.expire(sockLockKey, 300);
         
         console.log(`[🔒] LOCKED      | Antrean [ID: ${queueId}] sedang dikerjakan oleh "${panitiaName}" (Redis)`);
         io.emit('item_locked', { queueId, panitiaName });
@@ -188,10 +274,10 @@ io.on('connection', async (socket) => {
     const sockLockKey = `sock_locks:${socket.id}`;
 
     try {
-      const lockData = await redis.get(lockKey);
+      const lockData = await lockStore.get(lockKey);
       if (lockData) {
-        await redis.del(lockKey);
-        await redis.srem(sockLockKey, queueId);
+        await lockStore.del(lockKey);
+        await lockStore.srem(sockLockKey, queueId);
         console.log(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas oleh "${panitiaName || 'Sistem'}" (Redis)`);
         io.emit('item_unlocked', { queueId });
       }
@@ -210,7 +296,7 @@ io.on('connection', async (socket) => {
     const lockKey = `lock:${queueId}`;
     
     try {
-      await redis.del(lockKey);
+      await lockStore.del(lockKey);
     } catch (e) {
       console.error('[REDIS] Error queue_completed:', e);
     }
@@ -228,15 +314,15 @@ io.on('connection', async (socket) => {
     const sockLockKey = `sock_locks:${socket.id}`;
     
     try {
-      const myLocks = await redis.smembers(sockLockKey);
+      const myLocks = await lockStore.smembers(sockLockKey);
       if (myLocks && myLocks.length > 0) {
         for (const qId of myLocks) {
-          await redis.del(`lock:${qId}`);
+          await lockStore.del(`lock:${qId}`);
           console.log(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${qId}] dilepas otomatis (Redis) karena browser ditutup!`);
           io.emit('item_unlocked', { queueId: qId });
         }
       }
-      await redis.del(sockLockKey);
+      await lockStore.delSockLocks(sockLockKey);
     } catch (e) {
       console.error('[REDIS] Error auto-unlock on disconnect:', e);
     }
