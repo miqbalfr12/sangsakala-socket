@@ -5,6 +5,7 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const pkg = require('./package.json');
+const logger = require('./logger');
 
 const app = express();
 app.use(cors());
@@ -51,29 +52,29 @@ try {
 
   redisInstance.connect().then(() => {
     redis = redisInstance;
-    console.log('[REDIS] ✅ Terhubung ke Redis untuk Manajemen Penguncian Antrean.');
+    logger.info('[REDIS] ✅ Terhubung ke Redis untuk Manajemen Penguncian Antrean.');
   }).catch(() => {
     useMemoryFallback = true;
-    console.log('[REDIS] ⚠️ Redis tidak tersedia. Menggunakan In-Memory Lock (mode lokal/dev).');
+    logger.info('[REDIS] ⚠️ Redis tidak tersedia. Menggunakan In-Memory Lock (mode lokal/dev).');
   });
 
   redisInstance.on('error', () => {
     if (!useMemoryFallback) {
       useMemoryFallback = true;
       redis = null;
-      console.log('[REDIS] ⚠️ Koneksi Redis terputus. Beralih ke In-Memory Lock.');
+      logger.info('[REDIS] ⚠️ Koneksi Redis terputus. Beralih ke In-Memory Lock.');
     }
   });
   redisInstance.on('connect', () => {
     if (useMemoryFallback) {
       useMemoryFallback = false;
       redis = redisInstance;
-      console.log('[REDIS] ✅ Reconnected ke Redis! Beralih kembali dari In-Memory.');
+      logger.info('[REDIS] ✅ Reconnected ke Redis! Beralih kembali dari In-Memory.');
     }
   });
 } catch (e) {
   useMemoryFallback = true;
-  console.log('[REDIS] ⚠️ ioredis tidak tersedia. Menggunakan In-Memory Lock.');
+  logger.info('[REDIS] ⚠️ ioredis tidak tersedia. Menggunakan In-Memory Lock.');
 }
 
 // Unified Lock Interface — works identically with Redis or Memory
@@ -153,7 +154,7 @@ const loadAllStates = () => {
       };
     }
   } catch (err) {
-    console.error('[STATE] Error reading state.json:', err);
+    logger.error('[STATE] Error reading state.json:', err);
   }
   return {
     events: {
@@ -183,7 +184,7 @@ const getEventState = (slug) => {
 
 const saveAllStates = () => {
   fs.promises.writeFile(stateFile, JSON.stringify(allStates, null, 2), 'utf8').catch((err) => {
-    console.error('[STATE] Error saving state.json:', err);
+    logger.error('[STATE] Error saving state.json:', err);
   });
 };
 
@@ -210,7 +211,7 @@ const getSimpleLocks = async () => {
       });
     }
   } catch(e) {
-    console.error('[REDIS] Error getSimpleLocks:', e);
+    logger.error('[REDIS] Error getSimpleLocks:', e);
   }
   return simple;
 };
@@ -219,7 +220,7 @@ io.on('connection', async (socket) => {
   const clientIp = socket.handshake.headers['x-forwarded-for'] || socket.handshake.address;
   let clientEvent = socket.handshake.query?.event || DEFAULT_EVENT;
   socket.join(clientEvent);
-  console.log(`[+] CONNECTED   | Client: ${socket.id} | IP: ${clientIp} | Event: ${clientEvent}`);
+  logger.info(`[+] CONNECTED   | Client: ${socket.id} | IP: ${clientIp} | Event: ${clientEvent}`);
 
   socket.emit('sync_locks', await getSimpleLocks());
   socket.emit('sync_global_state', getEventState(clientEvent));
@@ -243,15 +244,15 @@ io.on('connection', async (socket) => {
     if (typeof data.sertifikat !== 'undefined') evState.sertifikat = data.sertifikat;
     if (typeof data.allowRunnerManualRambahan !== 'undefined') evState.allowRunnerManualRambahan = data.allowRunnerManualRambahan;
     saveAllStates();
-    console.log(`[🎯] GLOBAL STATE [${targetEvent}]| Diperbarui:`, JSON.stringify(evState));
+    logger.info(`[🎯] GLOBAL STATE [${targetEvent}]| Diperbarui:`, JSON.stringify(evState));
     io.to(targetEvent).emit('global_state_changed', evState);
     io.emit('global_state_changed', evState);
   });
 
-  socket.on("force_logout_all", () => { io.emit("force_logout"); console.log("[LOGOUT] Force logout signal broadcasted to all panitia clients!"); });
+  socket.on("force_logout_all", () => { io.emit("force_logout"); logger.info("[LOGOUT] Force logout signal broadcasted to all panitia clients!"); });
   socket.on('send_push_notification', (data) => {
     const { title, body } = data;
-    console.log(`[📣] NOTIF SENT  | Panitia mengirim notifikasi: "${title}" — "${body}"`);
+    logger.info(`[📣] NOTIF SENT  | Panitia mengirim notifikasi: "${title}" — "${body}"`);
     io.emit('push_notification', { title, body });
   });
 
@@ -268,14 +269,14 @@ io.on('connection', async (socket) => {
         await lockStore.sadd(sockLockKey, queueId);
         await lockStore.expire(sockLockKey, 300);
         
-        console.log(`[🔒] LOCKED      | Antrean [ID: ${queueId}] sedang dikerjakan oleh "${panitiaName}" (Redis)`);
+        logger.info(`[🔒] LOCKED      | Antrean [ID: ${queueId}] sedang dikerjakan oleh "${panitiaName}" (Redis)`);
         io.emit('item_locked', { queueId, panitiaName });
       } else {
-        console.log(`[⚠️] LOCK DENIED | "${panitiaName}" gagal mengunci [ID: ${queueId}] (Sudah dikunci)`);
+        logger.info(`[⚠️] LOCK DENIED | "${panitiaName}" gagal mengunci [ID: ${queueId}] (Sudah dikunci)`);
         socket.emit('lock_denied', { queueId });
       }
     } catch (e) {
-      console.error('[REDIS] Error lock_item:', e);
+      logger.error('[REDIS] Error lock_item:', e);
     }
   });
 
@@ -289,16 +290,16 @@ io.on('connection', async (socket) => {
       if (lockData) {
         await lockStore.del(lockKey);
         await lockStore.srem(sockLockKey, queueId);
-        console.log(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas oleh "${panitiaName || 'Sistem'}" (Redis)`);
+        logger.info(`[🔓] UNLOCKED    | Antrean [ID: ${queueId}] dilepas oleh "${panitiaName || 'Sistem'}" (Redis)`);
         io.emit('item_unlocked', { queueId });
       }
     } catch (e) {
-      console.error('[REDIS] Error unlock_item:', e);
+      logger.error('[REDIS] Error unlock_item:', e);
     }
   });
 
   socket.on('new_queue_item', (item) => {
-    console.log(`[📦] NEW DATA    | Runner mengirim data/foto baru ke antrean!`);
+    logger.info(`[📦] NEW DATA    | Runner mengirim data/foto baru ke antrean!`);
     io.emit('queue_added', item);
   });
 
@@ -309,16 +310,16 @@ io.on('connection', async (socket) => {
     try {
       await lockStore.del(lockKey);
     } catch (e) {
-      console.error('[REDIS] Error queue_completed:', e);
+      logger.error('[REDIS] Error queue_completed:', e);
     }
     
-    console.log(`[✅] COMPLETED   | Antrean [ID: ${queueId}] beres diinput oleh "${panitiaName || 'Sistem'}"`);
+    logger.info(`[✅] COMPLETED   | Antrean [ID: ${queueId}] beres diinput oleh "${panitiaName || 'Sistem'}"`);
     io.emit('item_completed', data);
     io.emit('livescore_updated', { kategori: data.kategori });
   });
 
   socket.on('disconnect', async (reason) => {
-    console.log(`[-] DISCONNECTED| Client: ${socket.id} terputus. Alasan: ${reason}`);
+    logger.info(`[-] DISCONNECTED| Client: ${socket.id} terputus. Alasan: ${reason}`);
     const sockLockKey = `sock_locks:${socket.id}`;
     
     try {
@@ -326,13 +327,13 @@ io.on('connection', async (socket) => {
       if (myLocks && myLocks.length > 0) {
         for (const qId of myLocks) {
           await lockStore.del(`lock:${qId}`);
-          console.log(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${qId}] dilepas otomatis (Redis) karena browser ditutup!`);
+          logger.info(`[🔓] AUTO-UNLOCK | Kunci antrean [ID: ${qId}] dilepas otomatis (Redis) karena browser ditutup!`);
           io.emit('item_unlocked', { queueId: qId });
         }
       }
       await lockStore.delSockLocks(sockLockKey);
     } catch (e) {
-      console.error('[REDIS] Error auto-unlock on disconnect:', e);
+      logger.error('[REDIS] Error auto-unlock on disconnect:', e);
     }
   });
 });
@@ -376,7 +377,7 @@ app.post('/clear-cache', (req, res) => {
   }
 
   const kategori = req.body ? req.body.kategori : null;
-  console.log(`[🛠️] LIVE NOTIF  | Notifikasi DB Lokal/Refresh diterima! Kategori: ${kategori || 'ALL'}`);
+  logger.info(`[🛠️] LIVE NOTIF  | Notifikasi DB Lokal/Refresh diterima! Kategori: ${kategori || 'ALL'}`);
   
   // ⚡ SEGERA broadcast ke seluruh browser penonton live
   io.emit('livescore_updated', { kategori });
@@ -396,14 +397,14 @@ const getDLQ = () => {
     const data = fs.readFileSync(dlqFile, 'utf8');
     return JSON.parse(data) || [];
   } catch (err) {
-    console.error('[DLQ] Error reading DLQ:', err);
+    logger.error('[DLQ] Error reading DLQ:', err);
     return [];
   }
 };
 
 const saveDLQ = (queue) => {
   fs.promises.writeFile(dlqFile, JSON.stringify(queue, null, 2), 'utf8').catch((err) => {
-    console.error('[DLQ] Error saving DLQ:', err);
+    logger.error('[DLQ] Error saving DLQ:', err);
   });
 };
 
@@ -427,7 +428,7 @@ app.post('/dlq', (req, res) => {
   queue.push(newItem);
   saveDLQ(queue);
   
-  console.log(`[DLQ] 📦 Tersimpan di DLQ: ${type}`);
+  logger.info(`[DLQ] 📦 Tersimpan di DLQ: ${type}`);
   res.json({ success: true, data: newItem });
 });
 
@@ -437,16 +438,16 @@ app.delete('/dlq/:id', (req, res) => {
   const newQueue = queue.filter(q => q.id !== id);
   saveDLQ(newQueue);
   
-  console.log(`[DLQ] 🗑️ Dihapus dari DLQ: ${id}`);
+  logger.info(`[DLQ] 🗑️ Dihapus dari DLQ: ${id}`);
   res.json({ success: true });
 });
 
 const PORT = 3002;
 server.listen(PORT, () => {
-  console.log(`=======================================================`);
-  console.log(`🚀 SANGSAKALA SOCKET SERVER READY ON PORT ${PORT}`);
-  console.log(`📡 Memantau semua aktivitas real-time...`);
-  console.log(`=======================================================`);
+  logger.info(`=======================================================`);
+  logger.info(`🚀 SANGSAKALA SOCKET SERVER READY ON PORT ${PORT}`);
+  logger.info(`📡 Memantau semua aktivitas real-time...`);
+  logger.info(`=======================================================`);
 });
 
 
@@ -456,5 +457,6 @@ server.listen(PORT, () => {
 // Google Spreadsheet & GAS sudah 100% dipensiunkan.
 // Seluruh sistem sekarang menggunakan PostgreSQL 16 + Bun Hono.
 // Auto-retry DLQ dinonaktifkan permanen untuk efisiensi CPU dan RAM.
+
 
 
