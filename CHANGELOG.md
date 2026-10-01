@@ -5,14 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.10.0] - 2026-10-01
-### Changed
-- feat(log): implementasi winston logging system
+### Added
+- feat(log): implement Winston logging system with stream formatting, level filtering, and daily rotation.
 
 ## [2.9.2] - 2026-10-01
 ### Added
 - Initial production release of Sangsakala Socket Server Gen-2.
 - High-efficiency WebSocket broadcasting using Socket.io and Express.
 - Redis-backed distributed mutex locking for concurrent score table edits.
-- Graceful in-memory fallback for local offline development.
-- Event-isolated channels for concurrent multi-tournament live feeds.
+- Multi-event rooms and room-level broadcast isolation (`livescore_updated`, `aduan_updated`).
+- Stale-while-revalidate caching and sequential cache warming with auto-retry.
 - HTTP `/health` and diagnostic endpoint with dynamic package version.
+- Graceful in-memory fallback for local offline development.
+- Aduan elimination state synchronization endpoint.
+
+### Fixed & Refactored
+- Complete elimination of Google Apps Script and Google Sheets dependencies.
+- Security hardening with rate limiting and socket secret authorization against spoofed proxies.
+- Auto-retry Dead Letter Queue (DLQ) cron job every 5 minutes with safe bypass when GAS is disabled.
+- Tightened `/clear-cache` authentication.
