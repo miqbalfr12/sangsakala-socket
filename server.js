@@ -303,10 +303,7 @@ io.on('connection', async (socket) => {
     
     console.log(`[✅] COMPLETED   | Antrean [ID: ${queueId}] beres diinput oleh "${panitiaName || 'Sistem'}"`);
     io.emit('item_completed', data);
-
-    // Jadwalkan refresh cache (debounced — reset timer jika ada submit lain dalam 3 detik)
-    console.log(`[⏳] SCHEDULED   | Refresh cache dijadwalkan (debounced 3 detik)...`);
-    scheduleRefresh(data.kategori);
+    io.emit('livescore_updated', { kategori: data.kategori });
   });
 
   socket.on('disconnect', async (reason) => {
@@ -330,196 +327,15 @@ io.on('connection', async (socket) => {
 });
 
 // ==========================================
-// PROXY CACHING (Tameng Google Sheets)
+// PROXY ENDPOINT (DEPRECATED & RETIRED)
 // ==========================================
-let memoryCache = {}; // Format: { "url": { data: {}, timestamp: 12345 } }
-const CACHE_TTL = 600000; // 10 menit (otomatis di-reset kalau ada input skor)
-
-// ==========================================
-// DEBOUNCED CACHE REFRESH
-// Menjamin hanya 1 siklus pre-warm yang jalan,
-// meskipun 5 operator submit serentak dalam 3 detik.
-// Timer di-reset setiap kali ada submit baru.
-// ==========================================
-const KUMPULAN_SHEET = {
- "u9-pa": "1KTwsvCBCCTvLkc4uMrqUQ-num83e-UF2CM77hi_CN0M",
- "u9-pi": "10tweHIJH-nUpuJmQ5uNZ0r2XlQGOEMMhyCQh4e3lg3M",
- "u12-pa": "1zDuNLaFuKgLoRDiZFO48iUp04hHi0zkvkpRwVOApcek",
- "u12-pi": "1g1w9rUuUyvInVM0ZHRmTQLoC3d0mE53fD1glYM_EZt4",
- "u15-pa": "1VdhLbrohzZvSAMPHs_5Gh-AHJXWnOMgwrjlHjPei2HQ",
- "u15-pi": "1-vY96I_WsE1XF97HQsWAtJnP0iE954lytpDnsUYCGMw",
- "dewasa-pa": "1ykKOxSX9QTfNXex0r233CfQaa6O0rzEbcuDk4C3PyCo",
- "dewasa-pi": "11G9zzIruR4PKPX-4f6N2GEJOQ6tn2DQvJTADEJexFuw",
- "demo-template": "1V2XN00xubViTBSM6Pca71N9m0Leitsxt4G_yRqbNQXg",
- "demo-template-dua": "1OlZyhGcEEfJKK0YfeLdXfRc9Pdi0kxeStl9p7agJSLk"
-};
-
-let refreshDebounceTimer = null;
-let isPreWarming = false;
-let needsAnotherWarm = false;
-let pendingSheetIdsToWarm = new Set();
-
-function scheduleRefresh(kategori = null) {
-  if (kategori && KUMPULAN_SHEET[kategori]) {
-    pendingSheetIdsToWarm.add(KUMPULAN_SHEET[kategori]);
-  } else if (!kategori) {
-    pendingSheetIdsToWarm.add("ALL");
-  }
-
-  if (refreshDebounceTimer) {
-    clearTimeout(refreshDebounceTimer);
-    console.log("[🔄] DEBOUNCE    | Submit baru masuk! Timer refresh di-reset, tunggu 3 detik lagi...");
-  }
-
-  refreshDebounceTimer = setTimeout(async () => {
-    refreshDebounceTimer = null;
-    
-    if (isPreWarming) {
-      console.log("[🔒] WARM LOCK   | Pre-warm sedang berjalan, dijadwalkan ulang setelah selesai.");
-      needsAnotherWarm = true;
-      return;
-    }
-    
-    await runPreWarm();
-  }, 3000);
-}
-
-async function runPreWarm() {
-  isPreWarming = true;
-  needsAnotherWarm = false;
-
-  const allUrls = Object.keys(memoryCache);
-  let urlsToRefresh = [];
-
-  if (pendingSheetIdsToWarm.has("ALL")) {
-    urlsToRefresh = allUrls;
-  } else if (pendingSheetIdsToWarm.size > 0) {
-    urlsToRefresh = allUrls.filter(url => {
-      for (const sheetId of pendingSheetIdsToWarm) {
-        if (url.includes(sheetId)) return true;
-      }
-      return false;
-    });
-  }
-
-  pendingSheetIdsToWarm.clear();
-
-  if (urlsToRefresh.length === 0) {
-    console.log("[📢] BROADCAST   | Tidak ada URL spesifik di cache, abaikan pre-warm.");
-    isPreWarming = false;
-    if (needsAnotherWarm) scheduleRefresh();
-    return;
-  }
-
-  console.log(`[🔥] PRE-WARM    | Mulai pre-warm ${urlsToRefresh.length} URL (Spesifik/Targeted)...`);
-
-  for (const url of urlsToRefresh) {
-    try {
-      let response;
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        response = await fetch(url);
-        if (response.ok) break;
-        if (response.status === 429 && attempt < 3) {
-          console.log(`[⚠️] WARM 429    | Terlalu banyak request. Tunggu ${attempt * 1.5}s sebelum coba lagi...`);
-          await new Promise(res => setTimeout(res, attempt * 1500));
-        } else { break; }
-      }
-
-      if (response.ok) {
-        const freshData = await response.json();
-        if (freshData && freshData.values && freshData.values.length > 0) {
-          memoryCache[url] = { data: freshData, timestamp: Date.now() };
-          console.log(`[✅] PRE-WARM OK | Cache dipanaskan: ${url.substring(0, 60)}...`);
-        } else {
-          console.log(`[⚠️] WARM SKIP   | Data Google kosong/parsial, tidak disimpan ke cache.`);
-        }
-      } else {
-        console.log(`[⚠️] WARM FAIL   | Google mengembalikan status ${response.status}.`);
-      }
-    } catch (err) {
-      console.log(`[❌] WARM ERROR  | Gagal pre-warm: ${err.message}`);
-    }
-    await new Promise(resolve => setTimeout(resolve, 500));
-  }
-
-  console.log("[📢] BROADCAST   | Cache hangat & valid. Semua Live Score diperintahkan refresh!");
-  io.emit('livescore_updated');
-
-  isPreWarming = false;
-  if (needsAnotherWarm) {
-    console.log("[🔄] WARM RESTART| Menjalankan pre-warm ulang karena ada submit saat proses berlangsung...");
-    scheduleRefresh();
-  }
-}
-
-// ==========================================
-// PROXY ENDPOINT
-// ==========================================
-app.get('/proxy', async (req, res) => {
-  const targetUrl = req.query.url;
-
-  if (!targetUrl) {
-    return res.status(400).json({ error: "Missing url parameter" });
-  }
-
-  // Proteksi SSRF: Hanya izinkan domain Google API resmi jika ada fallback lama
-  if (
-    typeof targetUrl !== "string" ||
-    (!targetUrl.startsWith("https://sheets.googleapis.com/") &&
-     !targetUrl.startsWith("https://script.google.com/"))
-  ) {
-    return res.status(403).json({ error: "Forbidden: Proxy hanya diizinkan untuk endpoint resmi Google API" });
-  }
-
-  const now = Date.now();
-
-  // 1. Cek cache — sajikan dari RAM jika masih valid
-  if (memoryCache[targetUrl] && (now - memoryCache[targetUrl].timestamp < CACHE_TTL)) {
-    console.log(`[💾] CACHE HIT   | Menyajikan dari RAM: ${targetUrl.substring(0, 50)}...`);
-    return res.json(memoryCache[targetUrl].data);
-  }
-
-  // 2. Cache miss — fetch ke Google Sheets
-  try {
-    console.log(`[📡] FETCH GOOGLE| Mengambil data segar dari Google Sheets...`);
-    
-    let response;
-    let attempt = 1;
-    const maxRetries = 3;
-
-    while (attempt <= maxRetries) {
-      response = await fetch(targetUrl);
-      if (response.ok) break;
-
-      if (response.status === 429 && attempt < maxRetries) {
-        console.warn(`[⚠️] PROXY 429   | Rate limit Google. Percobaan ${attempt}/${maxRetries}. Tunggu ${attempt} detik...`);
-        await new Promise(res => setTimeout(res, attempt * 1000));
-        attempt++;
-      } else {
-        break; // Error lain (400, 404, 500) langsung keluar dari loop
-      }
-    }
-
-    if (!response.ok) {
-      throw new Error(`Google API Error: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    // 3. Simpan ke cache
-    memoryCache[targetUrl] = { data, timestamp: now };
-    console.log(`[💾] CACHE STORE | Disimpan ke cache: ${targetUrl.substring(0, 50)}...`);
-
-    res.json(data);
-  } catch (error) {
-    console.error(`[❌] PROXY ERROR | Gagal fetch data:`, error.message);
-    // Fallback: gunakan data cache lama jika ada
-    if (memoryCache[targetUrl]) {
-      console.log(`[♻️] FALLBACK    | Menggunakan cache lama karena error fetch.`);
-      return res.json(memoryCache[targetUrl].data);
-    }
-    res.status(500).json({ error: error.message });
-  }
+app.get('/proxy', (req, res) => {
+  res.status(410).json({
+    error: "Gone",
+    message: "Google Sheets proxy telah dipensiunkan permanen. Seluruh live scoring dilayani langsung oleh PostgreSQL 16 via sangsakala-api."
+  });
 });
+
 
 // ==========================================
 // MANUAL CLEAR CACHE (Dari tombol Controller / sangsakala-api)
@@ -551,11 +367,10 @@ app.post('/clear-cache', (req, res) => {
   const kategori = req.body ? req.body.kategori : null;
   console.log(`[🛠️] LIVE NOTIF  | Notifikasi DB Lokal/Refresh diterima! Kategori: ${kategori || 'ALL'}`);
   
-  // ⚡ SEGERA broadcast ke seluruh browser penonton live tanpa menunggu Google Sheets
+  // ⚡ SEGERA broadcast ke seluruh browser penonton live
   io.emit('livescore_updated', { kategori });
   io.emit('stages_updated', { kategori });
 
-  scheduleRefresh(kategori); // Background pre-warm jika ada Google Sheets cache
   res.json({ success: true, message: "Live score refresh broadcasted instantly" });
 });
 

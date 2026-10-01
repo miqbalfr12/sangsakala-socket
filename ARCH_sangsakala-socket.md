@@ -214,7 +214,6 @@ sequenceDiagram
     participant API as sangsakala-api (Bun/Hono)
     participant SIO as sangsakala-socket (Express/Socket.io)
     participant Auth as isAuthorizedInternalOp()
-    participant Cache as memoryCache (RAM, Legacy GSheets)
     actor Viewers as Semua Display Penonton (Proyektor/HP)
 
     API-)SIO: POST /clear-cache (fire-and-forget)
@@ -229,12 +228,6 @@ sequenceDiagram
 
     SIO-->>Viewers: io.emit('livescore_updated', { kategori: "u9-pa" }) ← INSTAN!
     SIO-->>Viewers: io.emit('stages_updated', { kategori: "u9-pa" })
-
-    SIO->>SIO: scheduleRefresh("u9-pa") [Background task — tidak blocking]
-    Note over SIO: scheduleRefresh() hanya relevan untuk legacy GSheets cache.
-    Note over SIO: Dalam skenario PostgreSQL murni (saat ini), scheduleRefresh tetap
-    Note over SIO: dipanggil tapi pendingSheetIdsToWarm tidak akan punya URL aktif di memoryCache.
-    Note over SIO: → runPreWarm() akan segera return karena urlsToRefresh.length === 0.
 
     SIO-->>API: 200 { success: true, message: "Live score refresh broadcasted instantly" }
 
@@ -273,8 +266,7 @@ const isAuthorizedInternalOp = (req) => {
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ LAPISAN 1: In-Memory Pure (Hilang saat restart)                 │
-│ const activeLocks = {}  ← Distributed Mutex per queueId        │
-│ let memoryCache = {}    ← Legacy GSheets proxy cache            │
+│ const activeLocks = {}  ← Distributed Mutex per queueId         │
 │ let allStates = loadAllStates()  ← Dimuat dari disk saat boot   │
 └─────────────────────────────────────────────────────────────────┘
                           │
