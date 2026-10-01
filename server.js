@@ -4,10 +4,21 @@ const { Server } = require('socket.io');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
+const pkg = require('./package.json');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Diagnostic & Health Check Endpoint
+app.get(['/', '/health'], (req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'sangsakala-socket',
+    version: pkg.version,
+    timestamp: new Date().toISOString()
+  });
+});
 
 const server = http.createServer(app);
 const io = new Server(server, {
