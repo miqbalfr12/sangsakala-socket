@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - feat(ui): implement kta club dropdown and admin club management
 
+> **Catatan korektif (ditambahkan 2026-10-04):** Entri `[2.9.2]` di bawah menyebut *"Auto-retry DLQ ... with safe bypass when GAS is disabled"* — itu mencatat kondisi pada tanggal rilisnya (2026-10-01), **sebelum** pemusnahan GAS total diselesaikan. Per tanggal ini, DLQ auto-retry dan seluruh referensi GAS (proxy `/proxy`, `KUMPULAN_SHEET`, pre-warm Google) telah dicabut total; sistem berjalan 100% di atas PostgreSQL tanpa jalur Google apa pun. Lihat `MASTER_ARCHITECTURE.md` §6.F. Entri historis sengaja tidak diubah agar sejarah rilis tetap akurat.
+
 ## [2.10.0] - 2026-10-01
 ### Added
 - feat(log): implement Winston logging system with stream formatting, level filtering, and daily rotation.

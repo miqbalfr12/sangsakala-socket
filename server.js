@@ -380,8 +380,18 @@ app.post('/clear-cache', (req, res) => {
   logger.info(`[🛠️] LIVE NOTIF  | Notifikasi DB Lokal/Refresh diterima! Kategori: ${kategori || 'ALL'}`);
   
   // ⚡ SEGERA broadcast ke seluruh browser penonton live
-  io.emit('livescore_updated', { kategori });
-  io.emit('stages_updated', { kategori });
+  io.emit('livescore_updated', {
+    kategori,
+    kategoriSlug: req.body?.kategoriSlug || kategori,
+    kategoriName: req.body?.kategoriName || null,
+    event: req.body?.event || null,
+  });
+  io.emit('stages_updated', {
+    kategori,
+    kategoriSlug: req.body?.kategoriSlug || kategori,
+    kategoriName: req.body?.kategoriName || null,
+    event: req.body?.event || null,
+  });
 
   res.json({ success: true, message: "Live score refresh broadcasted instantly" });
 });
