@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.3] - 2026-10-16
+### Changed
+- feat(realtime): endpoint notify-queue dan broadcast antrean scorecard
+
 ## [2.11.2] - 2026-10-15
 ### Changed
 - chore: ignore runtime logs in gitignore
@@ -16,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - feat(ui): implement kta club dropdown and admin club management
 
-> **Catatan korektif (ditambahkan 2026-10-04):** Entri `[2.9.2]` di bawah menyebut *"Auto-retry DLQ ... with safe bypass when GAS is disabled"* Ã¢â‚¬â€ itu mencatat kondisi pada tanggal rilisnya (2026-10-01), **sebelum** pemusnahan GAS total diselesaikan. Per tanggal ini, DLQ auto-retry dan seluruh referensi GAS (proxy `/proxy`, `KUMPULAN_SHEET`, pre-warm Google) telah dicabut total; sistem berjalan 100% di atas PostgreSQL tanpa jalur Google apa pun. Lihat `MASTER_ARCHITECTURE.md` Ã‚Â§6.F. Entri historis sengaja tidak diubah agar sejarah rilis tetap akurat.
+> **Catatan korektif (ditambahkan 2026-10-04):** Entri `[2.9.2]` di bawah menyebut *"Auto-retry DLQ ... with safe bypass when GAS is disabled"* ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â itu mencatat kondisi pada tanggal rilisnya (2026-10-01), **sebelum** pemusnahan GAS total diselesaikan. Per tanggal ini, DLQ auto-retry dan seluruh referensi GAS (proxy `/proxy`, `KUMPULAN_SHEET`, pre-warm Google) telah dicabut total; sistem berjalan 100% di atas PostgreSQL tanpa jalur Google apa pun. Lihat `MASTER_ARCHITECTURE.md` Ãƒâ€šÃ‚Â§6.F. Entri historis sengaja tidak diubah agar sejarah rilis tetap akurat.
 
 ## [2.10.0] - 2026-10-01
 ### Added
