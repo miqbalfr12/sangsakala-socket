@@ -393,7 +393,39 @@ app.post('/clear-cache', (req, res) => {
     event: req.body?.event || null,
   });
 
+  // ⚡ JIKA MERUPAKAN NOTIFIKASI ANTREAN RUNNER / SUPERSEDE SCORECARD
+  if (req.body?.isQueueUpdate || req.body?.queueId || req.body?.idPeserta) {
+    logger.info(`[📦] QUEUE SIGNAL | Broadcast antrean via clear-cache untuk ${req.body?.idPeserta || 'item'}`);
+    io.emit('queue_added', req.body);
+    io.emit('new_queue_item', req.body);
+    io.emit('queue_updated', req.body);
+  }
+
   res.json({ success: true, message: "Live score refresh broadcasted instantly" });
+});
+
+// ==========================================
+// NOTIFIKASI ANTREAN SCORECARD RUNNER (Realtime Auto-Refresh)
+// ==========================================
+app.post(['/notify-queue', '/queue-updated'], (req, res) => {
+  if (!isAuthorizedInternalOp(req)) {
+    return res.status(403).json({ success: false, error: "Forbidden: Akses hanya diizinkan untuk internal server atau dengan PIN" });
+  }
+
+  const payload = req.body || {};
+  logger.info(`[📦] QUEUE EVENT | Antrean diperbarui (Runner/API): ${payload.namaPeserta || payload.idPeserta || 'Scorecard'}`);
+
+  // Broadcast ke seluruh admin, data-entry, dan viewer
+  io.emit('queue_added', payload);
+  io.emit('new_queue_item', payload);
+  io.emit('queue_updated', payload);
+  io.emit('livescore_updated', {
+    kategori: payload.kategori,
+    kategoriSlug: payload.kategoriSlug || payload.kategori,
+    event: payload.eventSlug || payload.event || null,
+  });
+
+  res.json({ success: true, message: "Queue event broadcasted instantly" });
 });
 
 // ==========================================
