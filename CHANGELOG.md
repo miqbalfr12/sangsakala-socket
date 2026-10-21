@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.6] - 2026-10-21
+### Changed
+- fix: tambahkan script start bun server.js pada package.json
+
 ## [2.11.5] - 2026-10-21
 ### Changed
 - chore: purge legacy dead code and gas dual-write artifacts
@@ -28,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - feat(ui): implement kta club dropdown and admin club management
 
-> **Catatan korektif (ditambahkan 2026-10-04):** Entri `[2.9.2]` di bawah menyebut *"Auto-retry DLQ ... with safe bypass when GAS is disabled"* ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â itu mencatat kondisi pada tanggal rilisnya (2026-10-01), **sebelum** pemusnahan GAS total diselesaikan. Per tanggal ini, DLQ auto-retry dan seluruh referensi GAS (proxy `/proxy`, `KUMPULAN_SHEET`, pre-warm Google) telah dicabut total; sistem berjalan 100% di atas PostgreSQL tanpa jalur Google apa pun. Lihat `MASTER_ARCHITECTURE.md` ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§6.F. Entri historis sengaja tidak diubah agar sejarah rilis tetap akurat.
+> **Catatan korektif (ditambahkan 2026-10-04):** Entri `[2.9.2]` di bawah menyebut *"Auto-retry DLQ ... with safe bypass when GAS is disabled"* ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â itu mencatat kondisi pada tanggal rilisnya (2026-10-01), **sebelum** pemusnahan GAS total diselesaikan. Per tanggal ini, DLQ auto-retry dan seluruh referensi GAS (proxy `/proxy`, `KUMPULAN_SHEET`, pre-warm Google) telah dicabut total; sistem berjalan 100% di atas PostgreSQL tanpa jalur Google apa pun. Lihat `MASTER_ARCHITECTURE.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§6.F. Entri historis sengaja tidak diubah agar sejarah rilis tetap akurat.
 
 ## [2.10.0] - 2026-10-01
 ### Added
