@@ -1,7 +1,9 @@
 # 🔌 ARCH: `sangsakala-socket` — Dokumen Arsitektur Internal
 
 > **Status**: Aktif (Living Document)
+> **Versi SemVer**: `v2.11.7`
 > **Tanggal Dibuat**: 25 September 2026
+> **Terakhir Diperbarui**: 21 Oktober 2026 (Gen-2 SSOT: Async 5-tier Socket Admin Guard, Fallback Selekcab State Done, Deprecate allowRunnerManualRambahan)
 > **Penulis Analisis**: Senior Developer (AI Agent)
 > **Scope**: HANYA `sangsakala-socket`. Sub-project lain diabaikan penuh.
 > **Referensi Kode**: Seluruh analisis merujuk kode aktual yang dibaca dari filesystem.
@@ -189,22 +191,31 @@ sequenceDiagram
       "allowRunnerManualRambahan": false
     },
     "scoring-day-selekcab-garut-2026": {
-      "rambahan": "Rambahan 1",
-      "tanding": false,
-      "aduan": false,
-      "upp": false,
-      "sertifikat": false,
+      "rambahan": "Selesai",
+      "tanding": "done",
+      "aduan": "done",
+      "upp": "done",
+      "sertifikat": "done",
       "allowRunnerManualRambahan": false
     }
   }
 }
 ```
 
-- `rambahan`: Label rambahan aktif yang sedang berjalan (misal: `"Rambahan 3"`)
-- `tanding`: Status babak tanding — `false` (belum), `true` (berlangsung), `"done"` (selesai)
-- `allowRunnerManualRambahan`: Flag izin runner memilih rambahan sendiri di antarmuka runner
+- `rambahan`: Label rambahan aktif event
+- `tanding`, `aduan`, `upp`, `sertifikat`: Status timeline acara — `"pending"`, `"loading"`, atau `"done"`
+- `allowRunnerManualRambahan`: **[DEPRECATED / RETIRED]** Properti legacy dipertahankan di file JSON untuk backward-compatibility, namun sudah tidak lagi digunakan atau ditampilkan di antarmuka Controller/Runner manapun.
 
-### 3.4 Alur Trigger Live Score Refresh (Dari `sangsakala-api`)
+### 3.4 Mekanisme Keamanan Otorisasi Admin Socket 5-Lapis (Async `isSocketAdmin`)
+
+Untuk mencegah modifikasi `state.json` atau broadcast notifikasi oleh pihak tidak berwenang, seluruh event mutasi (`set_global_state`, `send_push_notification`, `force_logout_all`) diproteksi oleh fungsi `async isSocketAdmin(socket, payload)`:
+1. **Tier 1 (Master PIN)**: Mengecek `MASTER_PIN` (`082026`) di payload/auth.
+2. **Tier 2 (Internal Secret)**: Mengecek `SOCKET_SECRET` (`SANGSAKALA_SECRET`).
+3. **Tier 3 (JWT Signature)**: Verifikasi kriptografis token JWT HMAC-SHA256 bawaan `sangsakala-admin` / panitia.
+4. **Tier 4 (Localhost Bypass)**: Bypass untuk request internal cluster dari IP `127.0.0.1`, `::1`, atau `localhost`.
+5. **Tier 5 (Local API Validation & In-Memory Cache)**: Validasi remote fallback ke `POST http://127.0.0.1:4000/auth/login` dengan cache in-memory 5 menit agar tidak membebani database auth.
+
+### 3.5 Alur Trigger Live Score Refresh (Dari `sangsakala-api`)
 
 Ini adalah alur **paling kritis** dalam pipeline live-scoring. Dipicu setiap kali ada skor baru disimpan di database:
 
