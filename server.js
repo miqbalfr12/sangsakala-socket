@@ -4,8 +4,16 @@ const { Server } = require('socket.io');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const pkg = require('./package.json');
 const logger = require('./logger');
+
+// Fail-Fast Startup Guard: Pastikan env penting terdefinisi di mode production
+const isProd = process.env.NODE_ENV === 'production';
+if (isProd && (!process.env.SOCKET_SECRET || !process.env.MASTER_PIN)) {
+  logger.error('[FATAL] Fail-Fast: SOCKET_SECRET dan MASTER_PIN wajib dikonfigurasi di environment production!');
+  process.exit(1);
+}
 
 const app = express();
 app.use(cors());
@@ -216,6 +224,56 @@ const getSimpleLocks = async () => {
   return simple;
 };
 
+// Helper verifikasi hak akses administratif socket (Task S1.1 & S1.3)
+const isSocketAdmin = (socket, data = {}) => {
+  const expectedSecret = process.env.SOCKET_SECRET || (isProd ? null : 'SANGSAKALA_SECRET');
+  const expectedPin = process.env.MASTER_PIN || (isProd ? null : '082026');
+
+  const token = data?.token || data?.adminToken || socket.handshake?.auth?.token;
+  const secret = data?.secret || socket.handshake?.auth?.secret || socket.handshake?.headers?.['x-socket-secret'];
+  const pin = data?.pin || socket.handshake?.auth?.pin || socket.handshake?.headers?.['x-pin'];
+
+  // 1. Cek Socket Secret
+  if (expectedSecret && secret && secret === expectedSecret) return true;
+
+  // 2. Cek Master PIN
+  if (expectedPin && pin && pin === expectedPin) return true;
+
+  // 3. Cek JWT Token Admin (HMAC SHA-256)
+  if (token) {
+    try {
+      const jwtSecret = process.env.JWT_SECRET || (isProd ? null : 'sangsakala-super-secret-jwt-key-2026-fespati');
+      if (jwtSecret) {
+        const parts = token.split('.');
+        if (parts.length === 3) {
+          const [headerB64, payloadB64, signature] = parts;
+          const expectedSig = crypto.createHmac('sha256', jwtSecret)
+            .update(`${headerB64}.${payloadB64}`)
+            .digest('base64url');
+          if (crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
+            const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+            const role = (payload.role || '').toLowerCase();
+            if (['admin', 'master', 'superadmin'].includes(role)) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      // Token parsing failed
+    }
+  }
+
+  // 4. Koneksi Langsung Localhost (Hanya jika tanpa reverse proxy header x-forwarded-for)
+  const forwarded = socket.handshake?.headers?.['x-forwarded-for'];
+  const remote = socket.handshake?.address || '';
+  if (!forwarded && (remote.includes('127.0.0.1') || remote.includes('::1'))) {
+    return true;
+  }
+
+  return false;
+};
+
 io.on('connection', async (socket) => {
   const clientIp = socket.handshake.headers['x-forwarded-for'] || socket.handshake.address;
   let clientEvent = socket.handshake.query?.event || DEFAULT_EVENT;
@@ -235,6 +293,11 @@ io.on('connection', async (socket) => {
   });
 
   socket.on('set_global_state', (data) => {
+    if (!isSocketAdmin(socket, data)) {
+      logger.warn(`[UNAUTHORIZED] Socket [${socket.id}] ditolak memodifikasi set_global_state (kurang token/PIN).`);
+      socket.emit('auth_error', { message: 'Unauthorized: Perlu secret, PIN master, atau token admin' });
+      return;
+    }
     const targetEvent = data.eventSlug || clientEvent || DEFAULT_EVENT;
     const evState = getEventState(targetEvent);
     if (typeof data.rambahan !== 'undefined') evState.rambahan = data.rambahan;
@@ -249,8 +312,22 @@ io.on('connection', async (socket) => {
     io.emit('global_state_changed', evState);
   });
 
-  socket.on("force_logout_all", () => { io.emit("force_logout"); logger.info("[LOGOUT] Force logout signal broadcasted to all panitia clients!"); });
+  socket.on("force_logout_all", (data) => {
+    if (!isSocketAdmin(socket, data)) {
+      logger.warn(`[UNAUTHORIZED] Socket [${socket.id}] ditolak memicu force_logout_all (kurang token/PIN).`);
+      socket.emit('auth_error', { message: 'Unauthorized: Perlu secret, PIN master, atau token admin' });
+      return;
+    }
+    io.emit("force_logout");
+    logger.info("[LOGOUT] Force logout signal broadcasted to all panitia clients!");
+  });
+
   socket.on('send_push_notification', (data) => {
+    if (!isSocketAdmin(socket, data)) {
+      logger.warn(`[UNAUTHORIZED] Socket [${socket.id}] ditolak memicu send_push_notification (kurang token/PIN).`);
+      socket.emit('auth_error', { message: 'Unauthorized: Perlu secret, PIN master, atau token admin' });
+      return;
+    }
     const { title, body } = data;
     logger.info(`[📣] NOTIF SENT  | Panitia mengirim notifikasi: "${title}" — "${body}"`);
     io.emit('push_notification', { title, body });
@@ -355,11 +432,13 @@ app.get('/proxy', (req, res) => {
 const isAuthorizedInternalOp = (req) => {
   // 1. Cek Header Secret Internal Server (sangsakala-api / Next.js)
   const secret = req.headers['x-socket-secret'];
-  if (secret && secret === (process.env.SOCKET_SECRET || 'SANGSAKALA_SECRET')) return true;
+  const expectedSecret = process.env.SOCKET_SECRET || (isProd ? null : 'SANGSAKALA_SECRET');
+  if (expectedSecret && secret && secret === expectedSecret) return true;
 
   // 2. Cek Master PIN (Bypass darurat)
   const pin = req.headers['x-pin'] || (req.body && req.body.pin);
-  if (pin && (pin === (process.env.MASTER_PIN || '082026') || pin === '082026')) return true;
+  const expectedPin = process.env.MASTER_PIN || (isProd ? null : '082026');
+  if (expectedPin && pin && pin === expectedPin) return true;
 
   // 3. Cek Koneksi Internal Murni (Langsung ke localhost:3002 tanpa melalui reverse proxy publik)
   const forwarded = req.headers['x-forwarded-for'];
