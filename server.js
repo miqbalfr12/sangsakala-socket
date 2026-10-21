@@ -507,62 +507,6 @@ app.post(['/notify-queue', '/queue-updated'], (req, res) => {
   res.json({ success: true, message: "Queue event broadcasted instantly" });
 });
 
-// ==========================================
-// DEAD LETTER QUEUE (DLQ)
-// ==========================================
-const dlqFile = path.join(__dirname, 'dlq.json');
-
-const getDLQ = () => {
-  try {
-    if (!fs.existsSync(dlqFile)) return [];
-    const data = fs.readFileSync(dlqFile, 'utf8');
-    return JSON.parse(data) || [];
-  } catch (err) {
-    logger.error('[DLQ] Error reading DLQ:', err);
-    return [];
-  }
-};
-
-const saveDLQ = (queue) => {
-  fs.promises.writeFile(dlqFile, JSON.stringify(queue, null, 2), 'utf8').catch((err) => {
-    logger.error('[DLQ] Error saving DLQ:', err);
-  });
-};
-
-app.get('/dlq', (req, res) => {
-  if (!isAuthorizedInternalOp(req)) return res.status(403).json({ error: "Forbidden" });
-  res.json({ success: true, data: getDLQ() });
-});
-app.post('/dlq', (req, res) => {
-  if (!isAuthorizedInternalOp(req)) return res.status(403).json({ error: "Forbidden" });
-  const { type, payload, errorMsg } = req.body;
-  if (!type || !payload) return res.status(400).json({ error: "Missing payload" });
-
-  const queue = getDLQ();
-  const newItem = {
-    id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-    type,
-    payload,
-    timestamp: Date.now(),
-    errorMsg: errorMsg || "Google Sibuk"
-  };
-  queue.push(newItem);
-  saveDLQ(queue);
-  
-  logger.info(`[DLQ] 📦 Tersimpan di DLQ: ${type}`);
-  res.json({ success: true, data: newItem });
-});
-
-app.delete('/dlq/:id', (req, res) => {
-  const { id } = req.params;
-  const queue = getDLQ();
-  const newQueue = queue.filter(q => q.id !== id);
-  saveDLQ(newQueue);
-  
-  logger.info(`[DLQ] 🗑️ Dihapus dari DLQ: ${id}`);
-  res.json({ success: true });
-});
-
 const PORT = 3002;
 server.listen(PORT, () => {
   logger.info(`=======================================================`);
@@ -571,13 +515,6 @@ server.listen(PORT, () => {
   logger.info(`=======================================================`);
 });
 
-
-// ==========================================
-// AUTO RETRY DLQ (DEPRECATED & DISABLED)
-// ==========================================
-// Google Spreadsheet & GAS sudah 100% dipensiunkan.
-// Seluruh sistem sekarang menggunakan PostgreSQL 16 + Bun Hono.
-// Auto-retry DLQ dinonaktifkan permanen untuk efisiensi CPU dan RAM.
 
 
 
