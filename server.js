@@ -45,6 +45,7 @@ let useMemoryFallback = false;
 // In-Memory Fallback Store (pengganti Redis jika offline)
 const memLocks = new Map();     // key -> JSON payload
 const memSockLocks = new Map(); // socketId -> Set<queueId>
+const memTimers = new Map();    // key -> timeoutId (Anti-premature release)
 
 try {
   const Redis = require('ioredis');
@@ -95,8 +96,14 @@ const lockStore = {
   },
   async expire(key, seconds) {
     if (redis && !useMemoryFallback) return redis.expire(key, seconds);
-    // In-memory TTL: auto-delete after seconds
-    setTimeout(() => memLocks.delete(key), seconds * 1000);
+    if (memTimers.has(key)) {
+      clearTimeout(memTimers.get(key));
+    }
+    const timer = setTimeout(() => {
+      memLocks.delete(key);
+      memTimers.delete(key);
+    }, seconds * 1000);
+    memTimers.set(key, timer);
   },
   async get(key) {
     if (redis && !useMemoryFallback) return redis.get(key);
@@ -104,6 +111,10 @@ const lockStore = {
   },
   async del(key) {
     if (redis && !useMemoryFallback) return redis.del(key);
+    if (memTimers.has(key)) {
+      clearTimeout(memTimers.get(key));
+      memTimers.delete(key);
+    }
     memLocks.delete(key);
   },
   async keys(pattern) {
@@ -239,7 +250,7 @@ const adminPinCache = new Map();
 // Helper verifikasi hak akses administratif socket (Task S1.1 & S1.3)
 const isSocketAdmin = async (socket, data = {}) => {
   const expectedSecret = process.env.SOCKET_SECRET || 'SANGSAKALA_SECRET';
-  const expectedPin = process.env.MASTER_PIN || '082026';
+  const expectedPin = process.env.MASTER_PIN || (isProd ? null : '082026');
 
   const token = data?.token || data?.adminToken || socket.handshake?.auth?.token;
   const secret = data?.secret || socket.handshake?.auth?.secret || socket.handshake?.headers?.['x-socket-secret'];
@@ -249,7 +260,7 @@ const isSocketAdmin = async (socket, data = {}) => {
   if (expectedSecret && secret && secret === expectedSecret) return true;
 
   // 2. Cek Master PIN
-  if (pin && (pin === expectedPin || pin === '082026')) return true;
+  if (expectedPin && pin && pin === expectedPin) return true;
 
   // 3. Cek JWT Token Admin (HMAC SHA-256)
   if (token) {
@@ -476,8 +487,8 @@ const isAuthorizedInternalOp = (req) => {
 
   // 2. Cek Master PIN (Bypass darurat)
   const pin = req.headers['x-pin'] || (req.body && req.body.pin);
-  const expectedPin = process.env.MASTER_PIN || '082026';
-  if (pin && (pin === expectedPin || pin === '082026')) return true;
+  const expectedPin = process.env.MASTER_PIN || (isProd ? null : '082026');
+  if (expectedPin && pin && pin === expectedPin) return true;
 
   // 3. Cek Koneksi Internal Murni (Langsung ke localhost:3002 tanpa melalui reverse proxy publik)
   const forwarded = req.headers['x-forwarded-for'];
